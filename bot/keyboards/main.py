@@ -5,7 +5,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.models import Order, OrderStatus, Product
 
-from .callbacks import CatalogCB, MenuCB, OrderCB, StarsCB
+from .callbacks import CatalogCB, MenuCB, OrderCB, ReviewCB, StarsCB
 
 STAR_PACKS = [50, 100, 250, 500, 1000, 2500, 5000, 10000]
 
@@ -24,10 +24,11 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     kb.button(text="📦 Мои заказы", callback_data=OrderCB(action="list"))
     kb.button(text="👤 Профиль", callback_data=MenuCB(section="profile"))
     kb.button(text="🎁 Промокоды", callback_data=MenuCB(section="promo"))
+    kb.button(text="⭐ Отзывы", callback_data=ReviewCB(action="list"))
     kb.button(text="💬 Поддержка", callback_data=MenuCB(section="support"))
     if is_admin:
         kb.button(text="🛠 Админ-панель", callback_data=MenuCB(section="admin"))
-    kb.adjust(1, 2, 2, 2, 1)
+    kb.adjust(1, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -114,8 +115,11 @@ def payment_methods(order: Order, providers) -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def order_actions(order: Order, pay_url: str | None = None, provider: str | None = None) -> InlineKeyboardMarkup:
+def order_actions(order: Order, pay_url: str | None = None, provider: str | None = None,
+                  can_review: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
+    if can_review:
+        kb.button(text="⭐ Оставить отзыв", callback_data=ReviewCB(action="start", order_id=order.id))
     if order.status == OrderStatus.PENDING_PAYMENT:
         if pay_url:
             kb.button(text="💳 Перейти к оплате", url=pay_url)

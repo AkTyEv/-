@@ -82,3 +82,21 @@ def order_card(o: Order) -> str:
     if o.status == OrderStatus.PENDING_PAYMENT and o.expires_at:
         lines.append(f"⏳ Оплатить до: {o.expires_at:%d.%m.%Y %H:%M} UTC")
     return "\n".join(lines)
+
+
+def stars_line(rating: int) -> str:
+    rating = max(0, min(5, int(rating)))
+    return "★" * rating + "☆" * (5 - rating)
+
+
+def reviewer_name(user) -> str:
+    if user is None:
+        return "Покупатель"
+    return h(user.first_name or (("@" + user.username) if user.username else "Покупатель"))
+
+
+def review_block(r) -> str:
+    lines = [f"{stars_line(r.rating)}  <b>{reviewer_name(r.user)}</b> · {r.created_at:%d.%m.%Y}"]
+    if r.text:
+        lines.append(f"<i>{h(r.text)}</i>")
+    return "\n".join(lines)

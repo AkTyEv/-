@@ -11,7 +11,7 @@ from utils.security import SecretBox
 from .conftest import ADMIN_ID, OTHER_ID, USER_ID
 
 MAIN_BUTTONS = ["🛍 Магазин", "⭐ Telegram Stars", "📱 Telegram Accounts", "📦 Мои заказы", "👤 Профиль",
-                "🎁 Промокоды", "💬 Поддержка"]
+                "🎁 Промокоды", "⭐ Отзывы", "💬 Поддержка"]
 
 
 async def add_product(sessionmaker, settings, country="USA", price="300"):

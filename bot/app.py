@@ -9,7 +9,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import ErrorEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from bot.handlers import accounts, common, fallback, orders, stars
+from bot.handlers import accounts, common, fallback, orders, reviews, stars
 from bot.handlers.admin import build_admin_router
 from bot.middlewares import DbSessionMiddleware, ThrottlingMiddleware, UserMiddleware
 from config import Settings
@@ -38,7 +38,7 @@ def create_dispatcher(settings: Settings, sessionmaker: async_sessionmaker[Async
     dp.update.outer_middleware(UserMiddleware())
 
     dp.include_router(build_admin_router())
-    for module in (common, stars, accounts, orders, fallback):
+    for module in (common, stars, accounts, orders, reviews, fallback):
         module.router._parent_router = None  # allow re-building the tree (tests, reloads)
         dp.include_router(module.router)
 

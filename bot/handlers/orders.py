@@ -16,6 +16,7 @@ from database.repositories import OrderRepository
 from services.notifications import Notifier
 from services.orders.fulfilment import deliver
 from services.orders.service import OrderError, OrderService
+from services.reviews import ReviewService
 from services.payments import PaymentProviderError, PaymentRegistry
 from utils.formatting import DIV, h, money, order_card, order_title
 from utils.security import SecretBox
@@ -55,7 +56,9 @@ async def order_view(call: CallbackQuery, callback_data: OrderCB, user: User, se
         return
     payment = await OrderRepository(session).latest_payment(order.id)
     provider = payment.provider if payment and payment.status == PaymentStatus.PENDING else None
-    await render(call, order_card(order), order_actions(order, payment.pay_url if provider else None, provider))
+    can_review = await ReviewService(session).can_review(order)
+    await render(call, order_card(order),
+                 order_actions(order, payment.pay_url if provider else None, provider, can_review))
 
 
 @router.callback_query(OrderCB.filter(F.action == "methods"))

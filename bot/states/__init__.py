@@ -49,3 +49,7 @@ class FindUser(StatesGroup):
 class Broadcast(StatesGroup):
     text = State()
     confirm = State()
+
+
+class ReviewFlow(StatesGroup):
+    text = State()

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.keyboards.admin import admin_order_actions, admin_orders
 from bot.keyboards.callbacks import AdminCB, AdminOrderCB
+from bot.keyboards.reviews import review_prompt
 from bot.ui import render
 from config import Settings
 from database.models import OrderStatus
@@ -93,5 +94,6 @@ async def deliver_stars(call: CallbackQuery, callback_data: AdminOrderCB, sessio
     await session.commit()
     await notifier.send(order.user.telegram_id,
                         f"🎉 <b>Заказ #{order.id} выполнен!</b>\n"
-                        f"⭐ {order.stars_amount} Stars зачислены на @{h(order.recipient_username)}.\nСпасибо за покупку!")
+                        f"⭐ {order.stars_amount} Stars зачислены на @{h(order.recipient_username)}.\nСпасибо за покупку!\n\n"
+                        "Будем рады вашему отзыву 👇", review_prompt(order.id))
     await render(call, order_card(order) + "\n\n✅ Отмечено как выполненное.", admin_order_actions(order))

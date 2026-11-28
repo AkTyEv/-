@@ -203,3 +203,30 @@ class Log(TimestampMixin, Base):
     actor_telegram_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
     action: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     details: Mapped[str] = mapped_column(Text, default="", nullable=False)
+
+
+class ReviewStatus(str, enum.Enum):
+    PENDING = "pending"    # waiting for moderation
+    APPROVED = "approved"  # published
+    HIDDEN = "hidden"      # rejected / hidden by admin
+
+
+class Review(TimestampMixin, Base):
+    __tablename__ = "reviews"
+    __table_args__ = (
+        CheckConstraint("rating >= 1 AND rating <= 5", name="rating_range"),
+        Index("ix_reviews_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # One review per order is enforced by the unique constraint
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), unique=True, nullable=False)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    status: Mapped[ReviewStatus] = mapped_column(_enum(ReviewStatus), default=ReviewStatus.PENDING, nullable=False)
+    moderated_by: Mapped[int | None] = mapped_column(BigInteger)
+    moderated_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    user: Mapped[User] = relationship(lazy="joined")
+    order: Mapped[Order] = relationship(lazy="joined")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from bot.keyboards.reviews import review_prompt
 from config import Settings
 from database.models import Order, OrderType
 from services.fragment import stars_purchase_url
@@ -21,6 +22,7 @@ async def deliver(order: Order, notifier: Notifier, box: SecretBox, settings: Se
             f"🔐 <b>Данные для входа:</b>\n<tg-spoiler>{h(secret)}</tg-spoiler>\n\n"
             "⚠️ Сразу смените пароль и включите двухэтапную аутентификацию. "
             "Никому не передавайте эти данные."))
+        await notifier.send(user_tg, "⭐ Будем рады вашему отзыву о покупке!", review_prompt(order.id))
         return
 
     await notifier.send(user_tg, (

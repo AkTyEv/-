@@ -17,11 +17,11 @@ def admin_menu() -> InlineKeyboardMarkup:
         ("⭐ К отправке звёзд", "orders_paid"), ("📚 Все заказы", "orders_all"),
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
-        ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"),
+        ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"),
     ]:
         kb.button(text=text, callback_data=AdminCB(section=section))
     kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
-    kb.adjust(2, 2, 2, 2, 2, 1)
+    kb.adjust(2, 2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
 

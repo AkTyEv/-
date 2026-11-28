@@ -38,3 +38,17 @@ class AdminOrderCB(CallbackData, prefix="ao"):
 class ConfirmCB(CallbackData, prefix="cf"):
     action: str
     ok: bool
+
+
+class ReviewCB(CallbackData, prefix="rv"):
+    action: str  # list | start | rate | skip
+    order_id: int = 0
+    value: int = 0
+    page: int = 0
+
+
+class AdminReviewCB(CallbackData, prefix="ar"):
+    action: str  # list | view | approve | hide | delete
+    review_id: int = 0
+    status: str = "pending"
+    page: int = 0

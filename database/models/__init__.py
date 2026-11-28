@@ -1,12 +1,12 @@
 from .base import Base, utcnow
 from .entities import (
     ACTIVE_ORDER_STATUSES, Admin, Category, Log, Order, OrderStatus, OrderType, Payment,
-    PaymentStatus, Product, ProductStatus, Promocode, PromocodeUsage, Transaction,
+    PaymentStatus, Product, ProductStatus, Promocode, PromocodeUsage, Review, ReviewStatus, Transaction,
     TransactionType, User,
 )
 
 __all__ = [
     "Base", "utcnow", "ACTIVE_ORDER_STATUSES", "Admin", "Category", "Log", "Order",
     "OrderStatus", "OrderType", "Payment", "PaymentStatus", "Product", "ProductStatus",
-    "Promocode", "PromocodeUsage", "Transaction", "TransactionType", "User",
+    "Promocode", "PromocodeUsage", "Review", "ReviewStatus", "Transaction", "TransactionType", "User",
 ]
