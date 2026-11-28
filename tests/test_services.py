@@ -218,3 +218,23 @@ def test_validators():
 def test_fragment_url():
     assert stars_purchase_url("https://fragment.com/stars/buy", "durov", 100) == \
         "https://fragment.com/stars/buy?recipient=durov&quantity=100"
+
+
+def test_money_is_tenge():
+    from utils.formatting import money
+    assert money(Decimal("1500"), "KZT") == "1 500 ₸"
+    assert money(Decimal("99.5")) == "99.50 ₸"
+    assert money(10, "RUB") == "10 ₸"  # legacy stored codes are shown in tenge too
+
+
+def test_currency_fixed_to_kzt(monkeypatch):
+    from cryptography.fernet import Fernet
+    import config
+    monkeypatch.setenv("BOT_TOKEN", "123456:TEST-TOKEN")
+    monkeypatch.setenv("ENCRYPTION_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("CURRENCY", "RUB")
+    config.get_settings.cache_clear()
+    try:
+        assert config.get_settings().currency == "KZT"
+    finally:
+        config.get_settings.cache_clear()

@@ -20,7 +20,8 @@ class Settings(BaseModel):
     database_url: str = "sqlite+aiosqlite:///data/market.db"
     encryption_key: str = Field(min_length=32)
 
-    currency: str = "RUB"
+    # The shop works only in Kazakhstani tenge; not overridable from .env
+    currency: str = "KZT"
     star_price: Decimal = Decimal("1.65")
     stars_min: int = 50
     stars_max: int = 100_000
@@ -39,6 +40,11 @@ class Settings(BaseModel):
         if isinstance(v, str):
             return [int(x) for x in v.replace(" ", "").split(",") if x]
         return v
+
+    @field_validator("currency")
+    @classmethod
+    def _only_kzt(cls, v: str) -> str:
+        return "KZT"
 
     @field_validator("star_price")
     @classmethod
@@ -69,7 +75,7 @@ def get_settings() -> Settings:
         "cryptopay_testnet": _env_bool("CRYPTOPAY_TESTNET", False),
     }
     for key in (
-        "support_username", "shop_name", "database_url", "currency", "star_price",
+        "support_username", "shop_name", "database_url", "star_price",
         "stars_min", "stars_max", "reservation_minutes", "manual_payment_details",
         "cryptopay_token", "fragment_stars_url",
     ):

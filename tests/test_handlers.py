@@ -230,3 +230,16 @@ async def test_foreign_order_hidden(harness, sessionmaker):
     await harness.click(f"o:cancel:{oid}::0", uid=OTHER_ID, username="other")
     async with sessionmaker() as s:
         assert (await s.get(Order, oid)).status == OrderStatus.PENDING_PAYMENT
+
+
+async def test_prices_shown_in_tenge(harness, sessionmaker, settings):
+    await add_product(sessionmaker, settings, price="15000")
+    await harness.message("/start")
+    await harness.click("cat:list::0:0")
+    assert any("15 000 ₸" in b for b in harness.buttons())
+    await harness.click(harness.button("USA ·"))
+    assert "15 000 ₸" in harness.mock.last_text()
+    await harness.click("a:products:0:0", uid=ADMIN_ID, username="admin")
+    assert any("15 000 ₸" in b for b in harness.buttons())
+    for t in harness.mock.texts():
+        assert "₽" not in t and "RUB" not in t

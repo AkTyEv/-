@@ -17,13 +17,16 @@ STATUS_LABELS = {
 DIV = "━━━━━━━━━━━━━━━━"
 
 
-def money(value: Decimal | int | float, currency: str) -> str:
+CURRENCY_SYMBOL = "₸"
+
+
+def money(value: Decimal | int | float, currency: str | None = None) -> str:
+    """Format an amount in Kazakhstani tenge. `currency` is kept for call compatibility and ignored."""
     v = Decimal(str(value)).quantize(Decimal("0.01"))
     s = f"{v:,.2f}".replace(",", " ")
     if s.endswith(".00"):
         s = s[:-3]
-    symbol = {"RUB": "₽", "USD": "$", "EUR": "€", "USDT": "USDT", "TON": "TON"}.get(currency.upper(), currency)
-    return f"{s} {symbol}"
+    return f"{s} {CURRENCY_SYMBOL}"
 
 
 def h(text: str | None) -> str:

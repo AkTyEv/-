@@ -5,6 +5,8 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.models import Order, OrderStatus, OrderType, Product, Promocode
 
+from utils.formatting import money
+
 from .callbacks import AdminCB, AdminOrderCB, ConfirmCB, MenuCB
 
 
@@ -33,7 +35,7 @@ def admin_orders(orders: list[Order], total: int, page: int, per_page: int, sect
     kb = InlineKeyboardBuilder()
     for o in orders:
         icon = "⭐" if o.type == OrderType.STARS else "📱"
-        kb.button(text=f"{icon} #{o.id} · {o.total} {o.currency} · {o.status.value}",
+        kb.button(text=f"{icon} #{o.id} · {money(o.total)} · {o.status.value}",
                   callback_data=AdminOrderCB(action="view", order_id=o.id))
     nav = 0
     if page > 0:
@@ -60,7 +62,7 @@ def admin_order_actions(o: Order) -> InlineKeyboardMarkup:
 def admin_products(products: list[Product], total: int, page: int, per_page: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for p in products:
-        kb.button(text=f"{p.sku} · {p.country} · {p.price} · {p.status.value}",
+        kb.button(text=f"{p.sku} · {p.country} · {money(p.price)} · {p.status.value}",
                   callback_data=AdminCB(section="product", item_id=p.id, page=page))
     nav = 0
     if page > 0:

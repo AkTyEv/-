@@ -83,7 +83,7 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
             await repo.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.EXPIRED)
         seconds = max(60, int((order.expires_at - order.created_at).total_seconds())) if order.expires_at else 1800
         try:
-            invoice = await provider.create_invoice(order.id, order.total, order.currency,
+            invoice = await provider.create_invoice(order.id, order.total, settings.currency,
                                                     f"{settings.shop_name}: заказ #{order.id}", seconds)
         except PaymentProviderError as e:
             log.error("invoice creation failed: %s", e)

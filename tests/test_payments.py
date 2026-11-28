@@ -40,9 +40,9 @@ async def cryptopay_server(unused_tcp_port_factory=None):
 async def test_cryptopay_invoice_and_status(cryptopay_server):
     base, state = cryptopay_server
     provider = CryptoPayProvider("tok", f"{base}/api")
-    inv = await provider.create_invoice(7, Decimal("150.00"), "RUB", "order", 1800)
+    inv = await provider.create_invoice(7, Decimal("150.00"), "KZT", "order", 1800)
     assert inv.external_id == "42" and inv.pay_url.endswith("IV42")
-    assert state["token"] == "tok" and state["payload"]["fiat"] == "RUB" and state["payload"]["amount"] == "150.00"
+    assert state["token"] == "tok" and state["payload"]["fiat"] == "KZT" and state["payload"]["amount"] == "150.00"
     assert not await provider.is_paid("42")
     state["paid"] = True
     assert await provider.is_paid("42")
@@ -51,7 +51,7 @@ async def test_cryptopay_invoice_and_status(cryptopay_server):
 async def test_cryptopay_error(cryptopay_server):
     base, _ = cryptopay_server
     with pytest.raises(PaymentProviderError):
-        await CryptoPayProvider("tok", f"{base}/bad").create_invoice(1, Decimal("1"), "RUB", "x", 60)
+        await CryptoPayProvider("tok", f"{base}/bad").create_invoice(1, Decimal("1"), "KZT", "x", 60)
 
 
 def test_registry(settings):
