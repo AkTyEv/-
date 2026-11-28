@@ -179,6 +179,11 @@ class Payment(TimestampMixin, Base):
     status: Mapped[PaymentStatus] = mapped_column(_enum(PaymentStatus), default=PaymentStatus.PENDING, nullable=False)
     confirmed_by: Mapped[int | None] = mapped_column(BigInteger)
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Crypto settlement details (xRocket): amount/asset the buyer pays and the rate used
+    pay_asset: Mapped[str | None] = mapped_column(String(16))
+    pay_amount: Mapped[Decimal | None] = mapped_column(Numeric(30, 10))
+    exchange_rate: Mapped[Decimal | None] = mapped_column(Numeric(30, 10))
+    provider_status: Mapped[str | None] = mapped_column(String(32))
 
     order: Mapped[Order] = relationship(back_populates="payments")
 
@@ -230,3 +235,14 @@ class Review(TimestampMixin, Base):
 
     user: Mapped[User] = relationship(lazy="joined")
     order: Mapped[Order] = relationship(lazy="joined")
+
+
+class WebhookEvent(TimestampMixin, Base):
+    """Processed webhook deliveries; the unique key makes redelivered events no-ops."""
+    __tablename__ = "webhook_events"
+    __table_args__ = (UniqueConstraint("provider", "event_id", name="uq_webhook_provider_event"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), default="", nullable=False)

@@ -1,4 +1,4 @@
-"""Background jobs: order expiry and automatic CryptoPay payment detection."""
+"""Background jobs: order expiry and reconciliation of provider invoices (missed webhooks)."""
 from __future__ import annotations
 
 import asyncio
@@ -7,57 +7,70 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from config import Settings
+from database.models import Payment
 from database.repositories import OrderRepository
 from services.notifications import Notifier
-from services.orders.fulfilment import deliver
-from services.orders.service import OrderError, OrderService
+from services.orders.service import OrderService
 from services.payments import PaymentProviderError, PaymentRegistry
+from services.payments.effects import handle_outcome
+from services.payments.processing import apply_invoice_state
 from utils.security import SecretBox
 
 log = logging.getLogger(__name__)
 
 
 async def expire_once(sessionmaker: async_sessionmaker[AsyncSession], settings: Settings,
-                      notifier: Notifier | None) -> int:
+                      notifier: Notifier | None, payments: PaymentRegistry | None = None) -> int:
     async with sessionmaker() as session:
+        repo = OrderRepository(session)
         expired = await OrderService(session, settings).expire_stale()
+        invoices: list[Payment] = [p for o in expired if (p := await repo.latest_payment(o.id))]
         await session.commit()
+    for payment in invoices:
+        provider = payments.get(payment.provider) if payments else None
+        if provider is not None and provider.automatic:
+            try:
+                await provider.cancel_invoice(payment.external_id)
+            except PaymentProviderError as e:
+                log.warning("could not cancel expired invoice for order %s: %s", payment.order_id, e)
     if notifier:
         for o in expired:
             await notifier.send(o.user.telegram_id, f"⌛ Время оплаты заказа #{o.id} истекло, резерв снят.")
     return len(expired)
 
 
-async def poll_payments_once(sessionmaker, settings: Settings, payments: PaymentRegistry, notifier: Notifier,
-                             box: SecretBox) -> int:
-    confirmed = 0
+async def reconcile_once(sessionmaker, settings: Settings, payments: PaymentRegistry, notifier: Notifier,
+                         box: SecretBox) -> dict[str, int]:
+    """Poll provider API for still-pending invoices: catches webhooks that never arrived."""
+    stats: dict[str, int] = {}
     for provider in payments.available():
-        if provider.name == "manual":
+        if not provider.automatic:
             continue
         async with sessionmaker() as session:
-            pending = await OrderRepository(session).pending_payments(provider.name)
-            for payment in pending:
+            pending_ids = [p.id for p in await OrderRepository(session).pending_payments(provider.name)]
+        for pid in pending_ids:
+            async with sessionmaker() as session:
+                payment = await session.get(Payment, pid)
                 try:
-                    if not await provider.is_paid(payment.external_id):
-                        continue
-                    result = await OrderService(session, settings).confirm_payment(payment.order_id, payment, None)
+                    state = await provider.get_invoice(payment.external_id)
+                    outcome = await apply_invoice_state(session, settings, payment, state)
                     await session.commit()
-                except (PaymentProviderError, OrderError) as e:
-                    log.warning("payment check failed for %s: %s", payment.id, e)
+                except (PaymentProviderError, ValueError) as e:
                     await session.rollback()
+                    log.warning("reconciliation failed for payment %s: %s", pid, e)
+                    stats["error"] = stats.get("error", 0) + 1
                     continue
-                if result.applied:
-                    confirmed += 1
-                    await deliver(result.order, notifier, box, settings)
-    return confirmed
+            stats[outcome.kind] = stats.get(outcome.kind, 0) + 1
+            await handle_outcome(outcome, notifier, box, settings)
+    return stats
 
 
 async def run_workers(sessionmaker, settings: Settings, payments: PaymentRegistry, notifier: Notifier,
-                      box: SecretBox, interval: int = 20) -> None:
+                      box: SecretBox, interval: int = 30) -> None:
     while True:
         try:
-            await expire_once(sessionmaker, settings, notifier)
-            await poll_payments_once(sessionmaker, settings, payments, notifier, box)
+            await expire_once(sessionmaker, settings, notifier, payments)
+            await reconcile_once(sessionmaker, settings, payments, notifier, box)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - worker must survive any single failure

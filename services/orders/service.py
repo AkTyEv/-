@@ -130,10 +130,13 @@ class OrderService:
         return order
 
     # ---------- payment ----------
-    async def attach_payment(self, order: Order, provider: str, external_id: str, pay_url: str | None) -> Payment:
+    async def attach_payment(self, order: Order, provider: str, external_id: str, pay_url: str | None,
+                             pay_asset: str | None = None, pay_amount: Decimal | None = None,
+                             exchange_rate: Decimal | None = None) -> Payment:
         return await self.orders.add_payment(Payment(
             order_id=order.id, provider=provider, external_id=external_id, pay_url=pay_url,
-            amount=order.total, currency=order.currency))
+            amount=order.total, currency=order.currency, pay_asset=pay_asset, pay_amount=pay_amount,
+            exchange_rate=exchange_rate))
 
     async def report_manual_payment(self, order: Order) -> bool:
         ok = await self.orders.transition(order.id, [OrderStatus.PENDING_PAYMENT], OrderStatus.AWAITING_CONFIRMATION)
@@ -214,6 +217,18 @@ class OrderService:
         if payment:
             await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.EXPIRED)
         await self.logs.add("order_cancelled", user.telegram_id, f"order={order.id}")
+        return True
+
+    async def close_unpaid(self, order_id: int, to: OrderStatus, actor: int | None, reason: str) -> bool:
+        """Provider reported the invoice expired/cancelled: close a still-unpaid order and free the product."""
+        order = await self.orders.get(order_id)
+        if order is None:
+            return False
+        if not await self.orders.transition(order.id, ACTIVE_ORDER_STATUSES, to):
+            return False
+        await self._release(order)
+        await self.logs.add(f"order_{to.value}", actor, f"order={order.id} reason={reason}")
+        await self.s.refresh(order)
         return True
 
     async def expire_stale(self) -> list[Order]:

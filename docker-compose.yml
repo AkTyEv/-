@@ -3,6 +3,8 @@ services:
     build: .
     restart: unless-stopped
     env_file: .env
+    ports:
+      - "8080:8080"   # xRocket webhook (put behind an HTTPS reverse proxy)
     volumes:
       - ./data:/app/data
 

@@ -10,4 +10,5 @@ COPY . .
 RUN useradd -m bot && mkdir -p /app/data && chown -R bot /app
 USER bot
 
+EXPOSE 8080
 CMD ["python", "main.py"]

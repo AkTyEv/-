@@ -6,6 +6,7 @@ import logging
 import sys
 
 from aiogram.types import BotCommand
+from aiohttp import web
 
 from bot.app import create_bot, create_dispatcher
 from config import get_settings
@@ -13,6 +14,8 @@ from database.engine import create_engine, create_sessionmaker
 from database.migrate import upgrade_to_head
 from database.repositories import UserRepository
 from services.orders.workers import run_workers
+from services.payments.effects import handle_outcome
+from services.payments.webhook import create_webhook_app
 
 
 async def main() -> None:
@@ -30,6 +33,18 @@ async def main() -> None:
     bot = create_bot(settings)
     dp = create_dispatcher(settings, sessionmaker, bot)
     worker = asyncio.create_task(run_workers(sessionmaker, settings, dp["payments"], dp["notifier"], dp["box"]))
+    runner = None
+    if settings.xrocket_enabled:
+        async def on_outcome(outcome):
+            await handle_outcome(outcome, dp["notifier"], dp["box"], settings)
+
+        runner = web.AppRunner(create_webhook_app(sessionmaker, settings, on_outcome), access_log=None)
+        await runner.setup()
+        await web.TCPSite(runner, settings.webhook_listen_host, settings.webhook_listen_port).start()
+        logging.getLogger(__name__).info(
+            "xRocket Pay enabled (%s), webhook listening on %s:%s%s",
+            "TESTNET" if settings.xrocket_is_testnet else "MAINNET",
+            settings.webhook_listen_host, settings.webhook_listen_port, settings.webhook_path)
     try:
         await bot.set_my_commands([BotCommand(command="start", description="Главное меню"),
                                    BotCommand(command="cancel", description="Отменить действие")])
@@ -37,6 +52,8 @@ async def main() -> None:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         worker.cancel()
+        if runner is not None:
+            await runner.cleanup()
         await bot.session.close()
         await engine.dispose()
 

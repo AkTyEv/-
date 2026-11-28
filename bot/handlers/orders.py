@@ -14,10 +14,11 @@ from config import Settings
 from database.models import Order, OrderStatus, PaymentStatus, User
 from database.repositories import OrderRepository
 from services.notifications import Notifier
-from services.orders.fulfilment import deliver
-from services.orders.service import OrderError, OrderService
+from services.orders.service import OrderService
 from services.reviews import ReviewService
 from services.payments import PaymentProviderError, PaymentRegistry
+from services.payments.effects import handle_outcome
+from services.payments.processing import apply_invoice_state
 from utils.formatting import DIV, h, money, order_card, order_title
 from utils.security import SecretBox
 
@@ -87,13 +88,18 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
         seconds = max(60, int((order.expires_at - order.created_at).total_seconds())) if order.expires_at else 1800
         try:
             invoice = await provider.create_invoice(order.id, order.total, settings.currency,
-                                                    f"{settings.shop_name}: заказ #{order.id}", seconds)
+                                                    f"{settings.shop_name}: заказ #{order.id}", seconds,
+                                                    customer_tg_id=user.telegram_id)
         except PaymentProviderError as e:
-            log.error("invoice creation failed: %s", e)
-            await call.answer("Платёжная система недоступна. Попробуйте другой способ.", show_alert=True)
+            log.error("invoice creation failed for order %s: %s", order.id, e)
+            if e.problem_type == "/api/problems/client_id_already_taken":
+                await call.answer("Счёт по этому заказу уже создан. Откройте заказ заново.", show_alert=True)
+            else:
+                await call.answer("Платёжная система недоступна. Попробуйте другой способ.", show_alert=True)
             return
-        payment = await OrderService(session, settings).attach_payment(order, provider.name, invoice.external_id,
-                                                                       invoice.pay_url)
+        payment = await OrderService(session, settings).attach_payment(
+            order, provider.name, invoice.external_id, invoice.pay_url,
+            invoice.pay_asset, invoice.pay_amount, invoice.exchange_rate)
     text = order_card(order) + f"\n{DIV}\n"
     if provider.name == "manual":
         text += (f"💳 <b>Оплата по реквизитам</b>\n\n{h(settings.manual_payment_details)}\n\n"
@@ -101,7 +107,12 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
                  f"Комментарий к платежу: <code>{h(payment.external_id)}</code>\n\n"
                  "После перевода нажмите «✅ Я оплатил» — администратор проверит платёж.")
     else:
-        text += "🪙 Нажмите «Перейти к оплате», оплатите счёт в @CryptoBot и вернитесь сюда."
+        text += (f"🚀 <b>Оплата через xRocket</b>\n\n"
+                 f"Цена заказа: <b>{money(order.total)}</b>\n"
+                 f"К оплате: <b>{payment.pay_amount} {h(payment.pay_asset or '')}</b>\n"
+                 f"Курс xRocket: 1 {h(payment.pay_asset or '')} = {format((payment.exchange_rate or 0).normalize(), 'f')} ₸\n\n"
+                 "Нажмите «Перейти к оплате», оплатите счёт в @xRocket и вернитесь сюда. "
+                 "Оплата подтверждается автоматически.")
     await render(call, text, order_actions(order, payment.pay_url, provider.name))
 
 
@@ -145,29 +156,37 @@ async def order_check(call: CallbackQuery, callback_data: OrderCB, user: User, s
     if payment is None or provider is None or payment.status != PaymentStatus.PENDING:
         await call.answer("Нет ожидающего платежа", show_alert=True)
         return
+    if not provider.automatic:
+        await call.answer("Этот платёж подтверждает администратор", show_alert=True)
+        return
     try:
-        paid = await provider.is_paid(payment.external_id)
+        state = await provider.get_invoice(payment.external_id)
     except PaymentProviderError:
         await call.answer("Не удалось проверить оплату, попробуйте позже", show_alert=True)
         return
-    if not paid:
+    outcome = await apply_invoice_state(session, settings, payment, state)
+    await session.commit()
+    await handle_outcome(outcome, notifier, box, settings)
+    if outcome.kind == "noop" and state.status == "active":
         await call.answer("⏳ Оплата пока не поступила", show_alert=True)
         return
-    try:
-        result = await OrderService(session, settings).confirm_payment(order.id, payment, None)
-    except OrderError as e:
-        await call.answer(str(e), show_alert=True)
-        return
-    await session.commit()
-    if result.applied:
-        await deliver(result.order, notifier, box, settings)
-    await render(call, order_card(result.order), order_actions(result.order))
+    session.expire_all()
+    order = await _own_order(callback_data, user, session)
+    await render(call, order_card(order), order_actions(order))
 
 
 @router.callback_query(OrderCB.filter(F.action == "cancel"))
 async def order_cancel(call: CallbackQuery, callback_data: OrderCB, user: User, session: AsyncSession,
-                       settings: Settings) -> None:
+                       settings: Settings, payments: PaymentRegistry) -> None:
+    payment = await OrderRepository(session).latest_payment(callback_data.order_id)
     if not await OrderService(session, settings).cancel_by_user(callback_data.order_id, user):
         await call.answer("Этот заказ нельзя отменить", show_alert=True)
         return
+    await session.commit()
+    provider = payments.get(payment.provider) if payment else None
+    if provider is not None and provider.automatic:
+        try:  # close the invoice so it cannot be paid after cancellation
+            await provider.cancel_invoice(payment.external_id)
+        except PaymentProviderError as e:
+            log.warning("could not cancel invoice for order %s: %s", callback_data.order_id, e)
     await render(call, f"✖️ Заказ #{callback_data.order_id} отменён.", back("home", "‹ Главное меню"))

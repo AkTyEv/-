@@ -29,11 +29,27 @@ Telegram-бот магазина **Telegram Market**: продажа Telegram St
 
 Оплата не имитируется. Поддерживаются:
 1. **Ручная оплата по реквизитам** (`MANUAL_PAYMENT_DETAILS`): пользователь переводит деньги, нажимает «Я оплатил», администратор получает уведомление и подтверждает/отклоняет платёж.
-2. **Crypto Pay (@CryptoBot)** — при заданном `CRYPTOPAY_TOKEN`: создаётся счёт в тенге (KZT), статус проверяется по кнопке и фоновым воркером каждые 20 с.
+2. **xRocket Pay** (актуальный Pay API, не Legacy) — при заданном `XROCKET_API_TOKEN`. Подробнее — раздел ниже.
 
 Подтверждение идемпотентно: статусы меняются compare-and-set запросами, транзакция в журнале платежей уникальна по `payment_id`, повторные нажатия/повторные проверки ничего не применяют дважды.
 
 **Fragment.** У Fragment нет публичного API для покупки звёзд третьими лицами — покупка выполняется в официальном веб-интерфейсе fragment.com через TON-кошелёк. Поэтому после оплаты администратор получает кнопку с прямой ссылкой `fragment.com/stars/buy?recipient=…&quantity=…`, покупает звёзды и нажимает «Звёзды отправлены» — пользователь получает уведомление.
+
+## xRocket Pay
+
+Документация: https://docs.xrocket.exchange/api/pay/reference/pay-rest-api
+
+- Для каждого заказа создаётся отдельный счёт `POST /api/v1/invoices` с `clientInvoiceId = order-<id>`; ID счёта xRocket хранится в `payments.external_id` и связан с заказом.
+- Цена магазина остаётся в ₸. Криптосумма = цена в KZT / курс `GET /api/v1/rates?base=KZT&assets=<XROCKET_ASSET>`, **округляется вверх** до `XROCKET_AMOUNT_DECIMALS` знаков — покупатель не может заплатить меньше. Курс и сумма сохраняются в платеже.
+- Покупатель получает ссылку `links.telegramBotLink` из ответа API.
+- Webhook: `POST <WEBHOOK_PATH>` на `WEBHOOK_LISTEN_HOST:WEBHOOK_LISTEN_PORT`. Подпись проверяется по документации: `hex(HMAC-SHA256(XROCKET_WEBHOOK_SECRET, "{Signature-Timestamp}.{raw_body}"))`, `Signature-Version = v1`, допуск по времени 5 минут, сравнение в постоянное время; повторы отсекаются по `id` доставки (таблица `webhook_events`).
+- Статусы: `paid` → выдача (только если сумма и валюта совпадают со счётом), `expired`/`cancelled` → заказ закрывается, резерв снимается, `partially_paid` → заказ не выдаётся, админ получает уведомление. Оплата уже закрытого заказа не выдаёт товар — админ получает уведомление о возврате.
+- Сверка: фоновый воркер каждые 30 с и кнопка «Проверить оплату» запрашивают `GET /api/v1/invoice` — на случай пропущенных webhook (истечение счёта xRocket webhook-ом не присылает).
+- При отмене/истечении заказа счёт закрывается через `DELETE /api/v1/invoice`.
+
+**Подключение (testnet):** в тестовом боте xRocket создайте приложение → Settings → API Version → **Current**; там же возьмите **API Token** и **Webhook Token** (это разные секреты). Заполните `XROCKET_API_TOKEN`, `XROCKET_WEBHOOK_SECRET`, `XROCKET_WEBHOOK_URL` (публичный HTTPS-адрес, проксирующий на порт 8080). `XROCKET_API_BASE_URL` по умолчанию — testnet.
+
+**Боевые платежи:** только после проверки на testnet: `XROCKET_API_BASE_URL=https://pay.api.xrocket.exchange` **и** `XROCKET_ALLOW_MAINNET=true`, токены production-приложения. Без флага бот не запустится с production URL.
 
 ## Запуск
 
@@ -65,7 +81,7 @@ alembic revision --autogenerate -m "описание"
 pip install -r requirements-dev.txt
 pytest -q
 ```
-30 тестов: регистрация, все кнопки меню, сквозные сценарии покупки Stars и аккаунтов через реальный Dispatcher (с подменённой Telegram-сессией), резервирование и гонка 10 покупателей за один товар, идемпотентность подтверждения, истечение заказов, промокоды, доступ к админке, блокировки, скрытие чужих заказов, Crypto Pay на локальном HTTP-сервере.
+Тесты: регистрация, все кнопки меню, сквозные сценарии покупки Stars и аккаунтов через реальный Dispatcher (с подменённой Telegram-сессией), резервирование и гонка 10 покупателей за один товар, идемпотентность подтверждения, истечение заказов, промокоды, доступ к админке, блокировки, скрытие чужих заказов, xRocket Pay на локальном фейковом сервере (invoice, подпись webhook, статусы, повторы, ошибки API).
 
 ## Структура
 
@@ -78,7 +94,7 @@ database/models/             ORM: users, products, categories, orders, payments,
 database/repositories/       доступ к данным
 database/migrations/         Alembic
 services/orders/             бизнес-логика заказов, выдача, фоновые воркеры
-services/payments/           ручная оплата, Crypto Pay
+services/payments/           ручная оплата, xRocket Pay, webhook, сверка статусов
 services/fragment/ notifications/ admin/
 utils/                       форматирование, валидация, шифрование
 tests/
