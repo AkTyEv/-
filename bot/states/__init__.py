@@ -1,0 +1,51 @@
+from aiogram.fsm.state import State, StatesGroup
+
+
+class StarsFlow(StatesGroup):
+    custom_amount = State()
+    recipient = State()
+    confirm = State()
+
+
+class CatalogFlow(StatesGroup):
+    search = State()
+
+
+class AccountBuy(StatesGroup):
+    confirm = State()
+
+
+class PromoFlow(StatesGroup):
+    code = State()
+
+
+class AddProduct(StatesGroup):
+    title = State()
+    country = State()
+    region = State()
+    category = State()
+    characteristics = State()
+    description = State()
+    price = State()
+    secret = State()
+    confirm = State()
+
+
+class EditPrice(StatesGroup):
+    price = State()
+
+
+class NewPromo(StatesGroup):
+    code = State()
+    discount = State()
+    max_uses = State()
+    days = State()
+
+
+class FindUser(StatesGroup):
+    tg_id = State()
+
+
+class Broadcast(StatesGroup):
+    text = State()
+    confirm = State()

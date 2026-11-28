@@ -1,0 +1,40 @@
+from aiogram.filters.callback_data import CallbackData
+
+
+class MenuCB(CallbackData, prefix="m"):
+    section: str
+
+
+class StarsCB(CallbackData, prefix="st"):
+    action: str
+    value: int = 0
+
+
+class CatalogCB(CallbackData, prefix="cat"):
+    action: str  # list | view | buy | countries | search | reset
+    country: str = ""
+    page: int = 0
+    product_id: int = 0
+
+
+class OrderCB(CallbackData, prefix="o"):
+    action: str  # view | pay | paid | check | cancel | list
+    order_id: int = 0
+    provider: str = ""
+    page: int = 0
+
+
+class AdminCB(CallbackData, prefix="a"):
+    section: str
+    page: int = 0
+    item_id: int = 0
+
+
+class AdminOrderCB(CallbackData, prefix="ao"):
+    action: str  # confirm | reject | deliver | view
+    order_id: int
+
+
+class ConfirmCB(CallbackData, prefix="cf"):
+    action: str
+    ok: bool

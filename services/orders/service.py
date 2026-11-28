@@ -1,0 +1,229 @@
+"""Order lifecycle: creation, reservation, payment confirmation and fulfilment.
+
+All methods only flush; the caller owns the transaction (commit/rollback).
+Every state change uses compare-and-set UPDATEs, so repeated callbacks,
+double taps or concurrent admins can never apply an operation twice.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from config import Settings
+from database.models import (
+    ACTIVE_ORDER_STATUSES, Order, OrderStatus, OrderType, Payment, PaymentStatus, Promocode,
+    Transaction, TransactionType, User, utcnow,
+)
+from database.repositories import LogRepository, OrderRepository, ProductRepository, PromocodeRepository
+
+MAX_ACTIVE_ORDERS = 5
+CENT = Decimal("0.01")
+
+
+class OrderError(Exception):
+    """Business rule violation with a user-friendly message."""
+
+
+@dataclass
+class Quote:
+    amount: Decimal
+    discount: Decimal
+    total: Decimal
+    promocode: Promocode | None
+
+
+@dataclass
+class ConfirmResult:
+    order: Order
+    applied: bool  # False if payment had already been processed
+
+
+def promo_is_valid(promo: Promocode | None) -> bool:
+    if promo is None or not promo.is_active:
+        return False
+    if promo.expires_at and promo.expires_at < utcnow():
+        return False
+    if promo.max_uses and promo.used_count >= promo.max_uses:
+        return False
+    return True
+
+
+class OrderService:
+    def __init__(self, session: AsyncSession, settings: Settings):
+        self.s = session
+        self.settings = settings
+        self.orders = OrderRepository(session)
+        self.products = ProductRepository(session)
+        self.promos = PromocodeRepository(session)
+        self.logs = LogRepository(session)
+
+    # ---------- pricing ----------
+    def stars_price(self, stars: int) -> Decimal:
+        return (self.settings.star_price * stars).quantize(CENT, ROUND_HALF_UP)
+
+    async def quote(self, user: User, amount: Decimal) -> Quote:
+        promo = user.active_promocode
+        if promo_is_valid(promo) and not await self.promos.used_by(promo.id, user.id):
+            discount = (amount * promo.discount_percent / 100).quantize(CENT, ROUND_HALF_UP)
+            total = max(amount - discount, CENT)
+            return Quote(amount, amount - total, total, promo)
+        return Quote(amount, Decimal("0"), amount, None)
+
+    # ---------- creation ----------
+    async def _guard(self, user: User) -> None:
+        if user.is_banned:
+            raise OrderError("Доступ к покупкам ограничен.")
+        if await self.orders.count_active_for_user(user.id) >= MAX_ACTIVE_ORDERS:
+            raise OrderError("У вас слишком много неоплаченных заказов. Оплатите или отмените их.")
+
+    async def _insert(self, order: Order) -> Order:
+        try:
+            async with self.s.begin_nested():
+                self.s.add(order)
+                await self.s.flush()
+        except IntegrityError:
+            existing = await self.orders.by_idempotency(order.idempotency_key)
+            if existing is None:
+                raise
+            return existing
+        await self.s.refresh(order)
+        return order
+
+    async def create_stars_order(self, user: User, stars: int, recipient: str, idem_key: str) -> Order:
+        if existing := await self.orders.by_idempotency(idem_key):
+            return existing
+        if not (self.settings.stars_min <= stars <= self.settings.stars_max):
+            raise OrderError(f"Количество звёзд: от {self.settings.stars_min} до {self.settings.stars_max}.")
+        await self._guard(user)
+        q = await self.quote(user, self.stars_price(stars))
+        order = await self._insert(Order(
+            user_id=user.id, type=OrderType.STARS, stars_amount=stars, recipient_username=recipient,
+            amount=q.amount, discount=q.discount, total=q.total, currency=self.settings.currency,
+            promocode_id=q.promocode.id if q.promocode else None, idempotency_key=idem_key,
+            expires_at=utcnow() + timedelta(minutes=self.settings.reservation_minutes),
+        ))
+        await self.logs.add("order_created", user.telegram_id, f"order={order.id} stars={stars} to=@{recipient}")
+        return order
+
+    async def create_account_order(self, user: User, product_id: int, idem_key: str) -> Order:
+        if existing := await self.orders.by_idempotency(idem_key):
+            return existing
+        await self._guard(user)
+        product = await self.products.get(product_id)
+        if product is None:
+            raise OrderError("Товар не найден.")
+        until = utcnow() + timedelta(minutes=self.settings.reservation_minutes)
+        if not await self.products.try_reserve(product_id, until):
+            raise OrderError("Этот аккаунт уже зарезервирован или продан другим покупателем.")
+        await self.s.refresh(product)
+        q = await self.quote(user, product.price)
+        order = await self._insert(Order(
+            user_id=user.id, type=OrderType.ACCOUNT, product_id=product.id,
+            amount=q.amount, discount=q.discount, total=q.total, currency=self.settings.currency,
+            promocode_id=q.promocode.id if q.promocode else None, idempotency_key=idem_key, expires_at=until,
+        ))
+        await self.logs.add("order_created", user.telegram_id, f"order={order.id} product={product.sku}")
+        return order
+
+    # ---------- payment ----------
+    async def attach_payment(self, order: Order, provider: str, external_id: str, pay_url: str | None) -> Payment:
+        return await self.orders.add_payment(Payment(
+            order_id=order.id, provider=provider, external_id=external_id, pay_url=pay_url,
+            amount=order.total, currency=order.currency))
+
+    async def report_manual_payment(self, order: Order) -> bool:
+        ok = await self.orders.transition(order.id, [OrderStatus.PENDING_PAYMENT], OrderStatus.AWAITING_CONFIRMATION)
+        if ok:
+            await self.logs.add("payment_reported", order.user.telegram_id, f"order={order.id}")
+            await self.s.refresh(order)
+        return ok
+
+    async def confirm_payment(self, order_id: int, payment: Payment | None, actor: int | None) -> ConfirmResult:
+        order = await self.orders.get(order_id)
+        if order is None:
+            raise OrderError("Заказ не найден.")
+        if payment is not None and not await self.orders.set_payment_status(
+                payment.id, PaymentStatus.PENDING, PaymentStatus.CONFIRMED, actor):
+            await self.s.refresh(order)
+            return ConfirmResult(order, False)
+
+        next_status = OrderStatus.COMPLETED if order.type == OrderType.ACCOUNT else OrderStatus.PAID
+        if not await self.orders.transition(order.id, ACTIVE_ORDER_STATUSES, next_status):
+            # Order was already processed, cancelled or expired. Do not apply twice.
+            await self.s.refresh(order)
+            return ConfirmResult(order, False)
+
+        if order.type == OrderType.ACCOUNT and order.product_id:
+            if not await self.products.mark_sold(order.product_id):
+                raise OrderError("Товар не находится в резерве — подтверждение невозможно.")
+
+        self.s.add(Transaction(user_id=order.user_id, order_id=order.id,
+                               payment_id=payment.id if payment else None, type=TransactionType.PAYMENT,
+                               amount=order.total, currency=order.currency, description=f"Order #{order.id}"))
+        if order.promocode_id:
+            await self.promos.consume(order.promocode_id, order.user_id, order.id)
+            user = order.user
+            if user.active_promocode_id == order.promocode_id:
+                user.active_promocode_id = None
+        await self.logs.add("payment_confirmed", actor, f"order={order.id} total={order.total} {order.currency}")
+        await self.s.flush()
+        await self.s.refresh(order)
+        return ConfirmResult(order, True)
+
+    async def reject_payment(self, order_id: int, actor: int) -> Order | None:
+        order = await self.orders.get(order_id)
+        if order is None:
+            return None
+        if not await self.orders.transition(order.id, ACTIVE_ORDER_STATUSES, OrderStatus.CANCELLED):
+            return None
+        await self._release(order)
+        payment = await self.orders.latest_payment(order.id)
+        if payment:
+            await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.REJECTED, actor)
+        await self.logs.add("payment_rejected", actor, f"order={order.id}")
+        await self.s.refresh(order)
+        return order
+
+    async def complete_stars(self, order_id: int, actor: int) -> Order | None:
+        order = await self.orders.get(order_id)
+        if order is None or order.type != OrderType.STARS:
+            return None
+        if not await self.orders.transition(order.id, [OrderStatus.PAID], OrderStatus.COMPLETED):
+            return None
+        await self.logs.add("stars_delivered", actor, f"order={order.id} stars={order.stars_amount}")
+        await self.s.refresh(order)
+        return order
+
+    # ---------- cancellation / expiry ----------
+    async def _release(self, order: Order) -> None:
+        if order.type == OrderType.ACCOUNT and order.product_id:
+            await self.products.release(order.product_id)
+
+    async def cancel_by_user(self, order_id: int, user: User) -> bool:
+        order = await self.orders.get_for_user(order_id, user.id)
+        if order is None:
+            return False
+        if not await self.orders.transition(order.id, [OrderStatus.PENDING_PAYMENT], OrderStatus.CANCELLED):
+            return False
+        await self._release(order)
+        payment = await self.orders.latest_payment(order.id)
+        if payment:
+            await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.EXPIRED)
+        await self.logs.add("order_cancelled", user.telegram_id, f"order={order.id}")
+        return True
+
+    async def expire_stale(self) -> list[Order]:
+        expired = []
+        for order in await self.orders.expired_candidates():
+            if await self.orders.transition(order.id, [OrderStatus.PENDING_PAYMENT], OrderStatus.EXPIRED):
+                await self._release(order)
+                payment = await self.orders.latest_payment(order.id)
+                if payment:
+                    await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.EXPIRED)
+                await self.logs.add("order_expired", None, f"order={order.id}")
+                expired.append(order)
+        return expired
