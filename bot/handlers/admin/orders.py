@@ -9,7 +9,7 @@ from bot.keyboards.callbacks import AdminCB, AdminOrderCB
 from bot.keyboards.reviews import review_prompt
 from bot.ui import render
 from config import Settings
-from database.models import OrderStatus
+from database.models import OrderStatus, OrderType
 from database.repositories import OrderRepository
 from services.notifications import Notifier
 from services.orders.fulfilment import deliver
@@ -21,7 +21,7 @@ router = Router(name="admin_orders")
 PER_PAGE = 10
 SECTIONS = {
     "orders_pending": ("🧾 Заказы на проверке", [OrderStatus.AWAITING_CONFIRMATION, OrderStatus.PENDING_PAYMENT]),
-    "orders_paid": ("⭐ Оплачены, ждут отправки", [OrderStatus.PAID]),
+    "orders_paid": ("📦 Оплачены, ждут выдачи", [OrderStatus.PAID]),
     "orders_all": ("📚 Все заказы", list(OrderStatus)),
 }
 
@@ -85,15 +85,18 @@ async def reject(call: CallbackQuery, callback_data: AdminOrderCB, session: Asyn
 
 
 @router.callback_query(AdminOrderCB.filter(F.action == "deliver"))
-async def deliver_stars(call: CallbackQuery, callback_data: AdminOrderCB, session: AsyncSession,
-                        settings: Settings, notifier: Notifier) -> None:
-    order = await OrderService(session, settings).complete_stars(callback_data.order_id, call.from_user.id)
+async def deliver_manual(call: CallbackQuery, callback_data: AdminOrderCB, session: AsyncSession,
+                         settings: Settings, notifier: Notifier) -> None:
+    order = await OrderService(session, settings).complete_manual(callback_data.order_id, call.from_user.id)
     if order is None:
         await call.answer("Заказ уже выполнен или не оплачен", show_alert=True)
         return
     await session.commit()
+    if order.type == OrderType.STARS:
+        done = f"⭐ {order.stars_amount} Stars зачислены на @{h(order.recipient_username)}."
+    else:
+        done = f"📱 {h(order.product.title) if order.product else 'Аккаунт'} передан."
     await notifier.send(order.user.telegram_id,
-                        f"🎉 <b>Заказ #{order.id} выполнен!</b>\n"
-                        f"⭐ {order.stars_amount} Stars зачислены на @{h(order.recipient_username)}.\nСпасибо за покупку!\n\n"
+                        f"🎉 <b>Заказ #{order.id} выполнен!</b>\n{done}\nСпасибо за покупку!\n\n"
                         "Будем рады вашему отзыву 👇", review_prompt(order.id))
     await render(call, order_card(order) + "\n\n✅ Отмечено как выполненное.", admin_order_actions(order))

@@ -155,8 +155,8 @@ class OrderService:
             await self.s.refresh(order)
             return ConfirmResult(order, False)
 
-        next_status = OrderStatus.COMPLETED if order.type == OrderType.ACCOUNT else OrderStatus.PAID
-        if not await self.orders.transition(order.id, ACTIVE_ORDER_STATUSES, next_status):
+        # Every paid order waits for manual hand-over by an operator (no automatic credential delivery)
+        if not await self.orders.transition(order.id, ACTIVE_ORDER_STATUSES, OrderStatus.PAID):
             # Order was already processed, cancelled or expired. Do not apply twice.
             await self.s.refresh(order)
             return ConfirmResult(order, False)
@@ -192,15 +192,21 @@ class OrderService:
         await self.s.refresh(order)
         return order
 
-    async def complete_stars(self, order_id: int, actor: int) -> Order | None:
+    async def complete_manual(self, order_id: int, actor: int) -> Order | None:
+        """Operator confirms the paid order was handed over (stars sent / account transferred)."""
         order = await self.orders.get(order_id)
-        if order is None or order.type != OrderType.STARS:
+        if order is None:
             return None
         if not await self.orders.transition(order.id, [OrderStatus.PAID], OrderStatus.COMPLETED):
             return None
-        await self.logs.add("stars_delivered", actor, f"order={order.id} stars={order.stars_amount}")
+        if order.type == OrderType.STARS:
+            await self.logs.add("stars_delivered", actor, f"order={order.id} stars={order.stars_amount}")
+        else:
+            await self.logs.add("account_handed_over", actor, f"order={order.id} product={order.product_id}")
         await self.s.refresh(order)
         return order
+
+    complete_stars = complete_manual  # backwards-compatible name
 
     # ---------- cancellation / expiry ----------
     async def _release(self, order: Order) -> None:

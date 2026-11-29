@@ -5,7 +5,7 @@ from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Product
+from database.models import DeliveryMode, Product
 from database.repositories import CategoryRepository, LogRepository, ProductRepository, StatsRepository, UserRepository
 from utils.security import SecretBox
 
@@ -31,14 +31,17 @@ class AdminService:
         self.logs = LogRepository(session)
 
     async def add_product(self, actor: int, *, title: str, country: str, region: str, characteristics: str,
-                          description: str, price: Decimal, secret: str, category_name: str | None) -> Product:
+                          description: str, price: Decimal, category_name: str | None,
+                          miniapp_visible: bool = False) -> Product:
+        """New products never store credentials: delivery is always manual."""
         category_id = None
         if category_name:
             cat = await self.categories.get_by_name(category_name) or await self.categories.create(category_name)
             category_id = cat.id
         product = await self.products.create(
             title=title, country=country, region=region, characteristics=characteristics,
-            description=description, price=price, secret_data=self.box.encrypt(secret), category_id=category_id)
+            description=description, price=price, secret_data=None, delivery_mode=DeliveryMode.MANUAL,
+            miniapp_visible=miniapp_visible, category_id=category_id)
         await self.s.refresh(product, ["category"])
         await self.logs.add("product_added", actor, f"{product.sku} {title} {price}")
         return product

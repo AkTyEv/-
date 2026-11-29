@@ -13,6 +13,7 @@ from bot.keyboards.callbacks import AdminCB, ConfirmCB
 from bot.states import AddProduct, EditPrice
 from bot.ui import render
 from config import Settings
+from database.models import ProductStatus
 from database.repositories import LogRepository, ProductRepository
 from services.admin import AdminService
 from utils.formatting import DIV, h, money, product_card
@@ -24,16 +25,15 @@ PER_PAGE = 10
 
 # step -> (state, prompt, max_len, optional)
 STEPS = [
-    ("title", AddProduct.title, "1/8 · Название товара (напр. «Аккаунт США, 2019 г.»):", 128, False),
-    ("country", AddProduct.country, "2/8 · Страна (до 20 символов):", 20, False),
-    ("region", AddProduct.region, "3/8 · Регион / город:", 64, True),
-    ("category", AddProduct.category, "4/8 · Категория (напр. «Старые», «Premium»):", 64, True),
-    ("characteristics", AddProduct.characteristics, "5/8 · Характеристики (возраст, Premium, 2FA…):", 500, True),
-    ("description", AddProduct.description, "6/8 · Описание:", 1000, True),
-    ("price", AddProduct.price, "7/8 · Цена (число):", 16, False),
-    ("secret", AddProduct.secret, "8/8 · 🔐 Данные для выдачи покупателю (номер, пароль, session, 2FA).\n"
-     "Хранятся в зашифрованном виде и показываются только после оплаты:", 3000, False),
+    ("title", AddProduct.title, "1/7 · Название товара (напр. «Аккаунт США, 2019 г.»):", 128, False),
+    ("country", AddProduct.country, "2/7 · Страна (до 20 символов):", 20, False),
+    ("region", AddProduct.region, "3/7 · Регион / город:", 64, True),
+    ("category", AddProduct.category, "4/7 · Категория (напр. «Старые», «Premium»):", 64, True),
+    ("characteristics", AddProduct.characteristics, "5/7 · Характеристики (возраст, Premium…). Не указывайте логины, пароли и коды:", 500, True),
+    ("description", AddProduct.description, "6/7 · Описание:", 1000, True),
+    ("price", AddProduct.price, "7/7 · Цена (число):", 16, False),
 ]
+# No credential step: logins/passwords/sessions/2FA are never collected or delivered by the bot.
 STATE_INDEX = {s[1].state: i for i, s in enumerate(STEPS)}
 
 
@@ -59,7 +59,8 @@ async def _advance(event, state: FSMContext, settings: Settings) -> None:
     await state.set_state(AddProduct.confirm)
     text = (f"➕ <b>Проверьте товар</b>\n{DIV}\n📱 {h(d['title'])}\n🌍 {h(d['country'])} {h(d.get('region', ''))}\n"
             f"🗂 {h(d.get('category') or '—')}\n⚙️ {h(d.get('characteristics', ''))}\n📝 {h(d.get('description', ''))}\n"
-            f"💰 {money(Decimal(d['price']), settings.currency)}\n🔐 данные: {len(d['secret'])} символов\n\nСохранить?")
+            f"💰 {money(Decimal(d['price']), settings.currency)}\n📦 Выдача: вручную менеджером после оплаты\n"
+            f"📱 В Mini App: скрыт (включается в карточке товара)\n\nСохранить?")
     await render(event, text, yes_no("add_product"))
 
 
@@ -79,11 +80,6 @@ async def add_step(message: Message, state: FSMContext, settings: Settings) -> N
             await message.answer(f"❌ Значение должно быть от 1 до {max_len} символов (без «:»).")
             return
     await state.update_data(**{key: value})
-    if key == "secret":
-        try:
-            await message.delete()  # do not keep credentials in chat history
-        except Exception:  # noqa: BLE001 - deletion is best-effort
-            pass
     await _advance(message, state, settings)
 
 
@@ -109,7 +105,7 @@ async def add_confirm(call: CallbackQuery, callback_data: ConfirmCB, state: FSMC
     product = await AdminService(session, box).add_product(
         call.from_user.id, title=d["title"], country=d["country"], region=d.get("region", ""),
         characteristics=d.get("characteristics", ""), description=d.get("description", ""),
-        price=Decimal(d["price"]), secret=d["secret"], category_name=d.get("category") or None)
+        price=Decimal(d["price"]), category_name=d.get("category") or None)
     await render(call, f"✅ Товар добавлен: <code>{product.sku}</code>", admin_back("products"))
 
 
@@ -127,7 +123,8 @@ async def product(call: CallbackQuery, callback_data: AdminCB, session: AsyncSes
     if p is None:
         await call.answer("Не найден", show_alert=True)
         return
-    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}",
+    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}"
+                 + f"\nMini App: {'показан' if p.miniapp_visible else 'скрыт'}",
                  admin_product_actions(p, callback_data.page))
 
 
@@ -162,3 +159,18 @@ async def price_set(message: Message, state: FSMContext, session: AsyncSession, 
         return
     await LogRepository(session).add("price_changed", message.from_user.id, f"product={pid} price={price}")
     await message.answer(f"✅ Новая цена: {money(price, settings.currency)}", reply_markup=admin_back("products"))
+
+
+@router.callback_query(AdminCB.filter(F.section == "miniapp_toggle"))
+async def miniapp_toggle(call: CallbackQuery, callback_data: AdminCB, session: AsyncSession,
+                         settings: Settings) -> None:
+    p = await ProductRepository(session).get(callback_data.item_id)
+    if p is None or p.status == ProductStatus.DELETED:
+        await call.answer("Товар не найден", show_alert=True)
+        return
+    p.miniapp_visible = not p.miniapp_visible
+    await LogRepository(session).add("product_miniapp_visible", call.from_user.id, f"{p.sku} -> {p.miniapp_visible}")
+    await session.flush()
+    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}"
+                 + f"\nMini App: {'показан' if p.miniapp_visible else 'скрыт'}",
+                 admin_product_actions(p, callback_data.page))

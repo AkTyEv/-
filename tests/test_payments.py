@@ -122,7 +122,7 @@ async def make_paid_ready_order(session, xsettings, kind="account"):
     if kind == "account":
         p = await AdminService(session, SecretBox(xsettings.encryption_key)).add_product(
             ADMIN_ID, title="US", country="USA", region="", characteristics="", description="",
-            price=Decimal("15000"), secret="LOGIN/PASS", category_name=None)
+            price=Decimal("15000"), category_name=None)
         order = await svc.create_account_order(user, p.id, "x1")
     else:
         order = await svc.create_stars_order(user, 100, "durov", "s1")
@@ -271,7 +271,7 @@ async def test_webhook_paid_delivers_once(xr, xsettings, sessionmaker, webhook):
     async with sessionmaker() as s:
         o = await s.get(Order, order.id)
         p = await s.get(Payment, payment.id)
-        assert o.status == OrderStatus.COMPLETED and o.product.status == ProductStatus.SOLD
+        assert o.status == OrderStatus.PAID and o.product.status == ProductStatus.SOLD
         assert p.status == PaymentStatus.CONFIRMED and p.provider_status == "paid"
         assert await s.scalar(select(func.count(Transaction.id))) == 1
         assert await s.scalar(select(func.count(WebhookEvent.id))) == 2
@@ -366,11 +366,11 @@ async def test_reconcile_catches_missed_webhook(xr, xsettings, sessionmaker, har
     assert await reconcile_once(sessionmaker, xsettings, registry, harness.dp["notifier"], box) == {"noop": 1}
     xr.invoices[payment.external_id]["status"] = "paid"
     assert await reconcile_once(sessionmaker, xsettings, registry, harness.dp["notifier"], box) == {"delivered": 1}
-    assert any("LOGIN/PASS" in t for t in harness.mock.sent_to(USER_ID))
+    assert any("Оплата подтверждена" in t for t in harness.mock.sent_to(USER_ID))
     # nothing pending anymore → second run does nothing, no double delivery
     assert await reconcile_once(sessionmaker, xsettings, registry, harness.dp["notifier"], box) == {}
     async with sessionmaker() as s:
-        assert (await s.get(Order, order.id)).status == OrderStatus.COMPLETED
+        assert (await s.get(Order, order.id)).status == OrderStatus.PAID
 
 
 async def test_apply_rejects_foreign_invoice_link(xr, xsettings, sessionmaker):
@@ -401,7 +401,7 @@ async def test_bot_pay_with_xrocket_and_check(xr, xsettings, sessionmaker, xharn
     async with sessionmaker() as s:
         p = await AdminService(s, SecretBox(xsettings.encryption_key)).add_product(
             ADMIN_ID, title="US", country="USA", region="", characteristics="", description="",
-            price=Decimal("15000"), secret="LOGIN/PASS", category_name=None)
+            price=Decimal("15000"), category_name=None)
         await s.commit()
     await h.message("/start")
     await h.click(f"cat:buy::0:{p.id}")
@@ -414,12 +414,12 @@ async def test_bot_pay_with_xrocket_and_check(xr, xsettings, sessionmaker, xharn
     assert h.mock.alerts()[-1] == "⏳ Оплата пока не поступила"
     xr.invoices["inv_1"]["status"] = "paid"
     await h.click(h.button("🔄 Проверить оплату"))
-    assert any("LOGIN/PASS" in t for t in h.mock.sent_to(USER_ID))
-    assert "Выполнен" in h.mock.last_text() and not h.mock.alerts()[-1].startswith("⚠️")
+    assert any("Оплата подтверждена" in t and "#1" in t for t in h.mock.sent_to(USER_ID))
+    assert "Оплачен" in h.mock.last_text() and not h.mock.alerts()[-1].startswith("⚠️")
     async with sessionmaker() as s:
         pay = await s.scalar(select(Payment))
         assert pay.external_id == "inv_1" and pay.order_id == 1 and pay.pay_amount == Decimal("32.6894")
-        assert (await s.get(Order, 1)).status == OrderStatus.COMPLETED
+        assert (await s.get(Order, 1)).status == OrderStatus.PAID
 
 
 async def test_bot_cancel_closes_invoice(xr, xsettings, sessionmaker, xharness):

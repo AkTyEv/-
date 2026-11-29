@@ -6,7 +6,8 @@
 
   const tg = window.Telegram && window.Telegram.WebApp;
   const API = "/api/miniapp";
-  const state = { boot: null, tab: "home", cart: null, orders: null, poll: null, busy: false };
+  const state = { boot: null, tab: "home", cart: null, orders: null, poll: null, busy: false,
+    section: "stars", acc: { country: "", q: "", page: 0, data: null, loading: false } };
 
   /* ---------- tiny DOM helper (textContent only — no HTML injection) ---------- */
   function el(tag, attrs, ...children) {
@@ -119,6 +120,11 @@
         el("p", {}, "Звёзды для любого аккаунта. Зачисление через официальный Fragment."),
         cheapest ? el("div", { class: "from" }, "от " + cheapest.total_fmt) : null,
         el("button", { class: "btn btn-gold", onclick: () => { haptic(); setTab("catalog"); } }, "Перейти в каталог")),
+      accountsEnabled() ? el("button", { class: "card offer category-tile", onclick: () => { haptic(); state.section = "accounts"; setTab("catalog"); } },
+        el("span", { class: "medal" }, icon("M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM10.5 18.5h3")),
+        el("span", { class: "info" }, el("div", { class: "title" }, "Telegram аккаунты"),
+          el("div", { class: "sub" }, "Каталог с описаниями и характеристиками")),
+        el("span", { class: "price" }, "›")) : null,
       el("div", { class: "section-head" },
         el("h3", {}, "Популярные предложения"),
         el("button", { class: "link", onclick: () => setTab("catalog") }, "Все")),
@@ -134,7 +140,17 @@
     ];
   }
 
+  const accountsEnabled = () => !!(state.boot && state.boot.accounts && state.boot.accounts.enabled);
+
+  function sectionTabs() {
+    if (!accountsEnabled()) return null;
+    const mk = (key, label) => el("button", { class: state.section === key ? "on" : "", "data-section": key,
+      onclick: () => { haptic(); state.section = key; render(); } }, label);
+    return el("div", { class: "seg catalog-seg" }, mk("stars", "⭐ Telegram Stars"), mk("accounts", "📱 Telegram аккаунты"));
+  }
+
   function catalogScreen() {
+    if (state.section === "accounts" && accountsEnabled()) return accountsScreen();
     const b = state.boot;
     const cards = b.packs.map((p, i) => {
       const wide = i === b.packs.length - 1 && b.packs.length % 2 === 1;
@@ -154,9 +170,87 @@
         el("div", { class: "eyebrow" }, "Каталог"),
         el("h1", {}, "Telegram Stars"),
         el("p", { class: "muted" }, "Цены в тенге. Зачисление на указанный username через Fragment.")),
+      sectionTabs(),
       el("div", { class: "grid two" }, cards),
       b.payments.available ? null : el("p", { class: "error" }, b.payments.reason),
     ];
+  }
+
+  /* ---------- «📱 Telegram аккаунты» (descriptions only; hand-over is manual) ---------- */
+  async function loadAccounts() {
+    const a = state.acc;
+    if (a.loading) return;
+    a.loading = true;
+    const qs = new URLSearchParams({ page: String(a.page) });
+    if (a.country) qs.set("country", a.country);
+    if (a.q) qs.set("q", a.q);
+    try { a.data = await api("/accounts?" + qs.toString()); }
+    catch (e) { if (e.banned) return; a.data = { items: [], total: 0, page: 0, per_page: 10, countries: [] }; toast(e.message); }
+    finally { a.loading = false; }
+    if (state.tab === "catalog" && state.section === "accounts") render();
+  }
+
+  function accountsScreen() {
+    const a = state.acc;
+    const head = el("section", { class: "greeting" },
+      el("div", { class: "eyebrow" }, "Каталог"),
+      el("h1", {}, "Telegram аккаунты"),
+      el("p", { class: "muted" }, "Описание и характеристики. После оплаты менеджер свяжется с вами для передачи заказа."));
+    if (!a.data) { loadAccounts(); return [head, sectionTabs(), el("div", { class: "skeleton" })]; }
+    const d = a.data;
+    const search = el("form", { class: "search", onsubmit: (e) => {
+      e.preventDefault(); a.q = e.target.elements.q.value.trim().slice(0, 64); a.page = 0; a.data = null; render(); } },
+      el("input", { class: "input", name: "q", id: "acc-search", placeholder: "Поиск: страна, регион, характеристика", value: a.q,
+        autocomplete: "off", enterkeyhint: "search" }));
+    const chips = el("div", { class: "chips" },
+      el("button", { class: a.country ? "chip" : "chip on", onclick: () => { a.country = ""; a.page = 0; a.data = null; render(); } }, "Все"),
+      d.countries.map((c) => el("button", { class: a.country === c.country ? "chip on" : "chip",
+        onclick: () => { a.country = c.country; a.page = 0; a.data = null; render(); } }, `${c.country} · ${c.count}`)));
+    const list = d.items.length ? el("div", { class: "list" }, d.items.map((p, i) =>
+      el("button", { class: "card account", "data-product": p.id, style: `animation-delay:${i * 50}ms`, onclick: () => openAccount(p.id) },
+        el("div", { class: "acc-top" },
+          el("span", { class: "title" }, p.title),
+          el("span", { class: "price" }, p.price_fmt)),
+        el("div", { class: "meta" }, [p.country, p.region].filter(Boolean).join(" · ")),
+        p.characteristics ? el("div", { class: "chars" }, p.characteristics) : null)))
+      : el("div", { class: "card empty" }, el("h3", {}, "Ничего не найдено"), el("p", {}, "Попробуйте другой фильтр."));
+    const pages = Math.max(1, Math.ceil(d.total / d.per_page));
+    const nav = pages > 1 ? el("div", { class: "pager" },
+      el("button", { class: "btn btn-ghost", disabled: a.page === 0, onclick: () => { a.page--; a.data = null; render(); } }, "‹"),
+      el("span", { class: "muted" }, `${a.page + 1} / ${pages}`),
+      el("button", { class: "btn btn-ghost", disabled: a.page + 1 >= pages, onclick: () => { a.page++; a.data = null; render(); } }, "›")) : null;
+    return [head, sectionTabs(), search, chips, list, nav,
+      state.boot.payments.available ? null : el("p", { class: "error" }, state.boot.payments.reason)];
+  }
+
+  async function openAccount(id) {
+    haptic();
+    let p;
+    try { p = await api(`/accounts/${id}`); } catch (e) { if (!e.banned) { toast(e.message); state.acc.data = null; render(); } return; }
+    if (!state.cart || state.cart.productId !== p.id) state.cart = { productId: p.id, requestId: uuid() };
+    const row = (k, v) => v ? el("div", { class: "row" }, el("span", { class: "k" }, k), el("span", { class: "v" }, v)) : null;
+    openSheet(
+      el("div", { class: "eyebrow" }, "Telegram аккаунт"),
+      el("h2", {}, p.title),
+      el("div", { class: "card kv", style: "margin-top:16px" },
+        row("Страна", p.country), row("Регион", p.region), row("Категория", p.category),
+        row("Характеристики", p.characteristics), row("ID товара", p.sku),
+        p.discount !== "0" && p.discount !== "0.00" ? row("Без скидки", p.price_fmt) : null,
+        el("div", { class: "row total" }, el("span", { class: "k" }, "Итого"), el("span", { class: "v" }, p.total_fmt))),
+      p.description ? el("p", { class: "hint" }, p.description) : null,
+      el("p", { class: "hint" }, "После подтверждения аккаунт резервируется за вами на время оплаты. " +
+        "После оплаты менеджер свяжется с вами в Telegram для передачи заказа."),
+      el("div", { class: "btn-row" },
+        el("button", { class: "btn btn-gold", id: "confirm-account", disabled: !state.boot.payments.available,
+          onclick: (e) => guarded(e.currentTarget, async () => {
+            try {
+              const order = await api("/orders", { method: "POST", body: { product_id: p.id, request_id: state.cart.requestId } });
+              state.orders = null; state.acc.data = null;
+              const paid = await api(`/orders/${order.id}/pay`, { method: "POST" });
+              state.cart = null; haptic("ok"); renderOrder(paid);
+            } catch (err) { if (err.banned) return; haptic("error"); toast(err.message); }
+          }) }, "Подтвердить заказ"),
+        el("button", { class: "btn btn-text", onclick: closeSheet }, "Отмена")));
   }
 
   function ordersScreen() {
@@ -317,6 +411,7 @@
         el("div", { class: "row" }, el("span", { class: "k" }, "Статус"),
           el("span", { class: "v" }, pending ? el("span", { class: "pulse" }) : null, o.status_label)),
         o.recipient ? el("div", { class: "row" }, el("span", { class: "k" }, "Получатель"), el("span", { class: "v" }, "@" + o.recipient)) : null,
+        o.product ? el("div", { class: "row" }, el("span", { class: "k" }, "Товар"), el("span", { class: "v" }, `${o.product.sku} · ${o.product.country}`)) : null,
         el("div", { class: "row" }, el("span", { class: "k" }, "Цена"), el("span", { class: "v" }, o.total_fmt)),
         pay && pay.pay_amount ? el("div", { class: "row" }, el("span", { class: "k" }, "К оплате"),
           el("span", { class: "v" }, `${pay.pay_amount} ${pay.pay_asset}`)) : null,
@@ -335,7 +430,9 @@
         try { renderOrder(await api(`/orders/${o.id}/pay`, { method: "POST" })); } catch (err) { toast(err.message); }
       }) }, "Перейти к оплате"));
     }
-    if (o.status === "paid") body.push(el("p", { class: "hint" }, "Оплата подтверждена. Звёзды отправляются через Fragment — мы уведомим вас в боте."));
+    if (o.status === "paid") body.push(el("p", { class: "hint" }, o.type === "account"
+      ? `Оплата подтверждена. Номер заказа: ${o.id}. Менеджер свяжется с вами в Telegram для передачи заказа.`
+      : "Оплата подтверждена. Звёзды отправляются через Fragment — мы уведомим вас в боте."));
     if (o.status === "completed") body.push(el("p", { class: "hint" }, "Заказ выполнен. Спасибо, что выбрали Vladik shop."));
     if (pending) actions.push(el("button", { class: "btn btn-text", onclick: (e) => guarded(e.currentTarget, async () => {
       try { renderOrder(await api(`/orders/${o.id}/cancel`, { method: "POST" })); state.orders = null; toast("Заказ отменён"); }

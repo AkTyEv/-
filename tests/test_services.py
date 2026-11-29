@@ -25,7 +25,7 @@ async def make_user(session, tg=2000, username="buyer"):
 async def make_product(session, settings, price="100"):
     return await AdminService(session, SecretBox(settings.encryption_key)).add_product(
         1, title="US account", country="USA", region="NY", characteristics="2019", description="d",
-        price=Decimal(price), secret="+1 555 0101 / pass", category_name="Old")
+        price=Decimal(price), category_name="Old")
 
 
 async def test_registration_is_idempotent(session):
@@ -35,10 +35,9 @@ async def test_registration_is_idempotent(session):
     assert created1 and not created2 and u1.id == u2.id and u2.username == "b"
 
 
-async def test_secret_is_encrypted(session, settings):
+async def test_new_products_store_no_credentials(session, settings):
     p = await make_product(session, settings)
-    assert "pass" not in p.secret_data
-    assert SecretBox(settings.encryption_key).decrypt(p.secret_data) == "+1 555 0101 / pass"
+    assert p.secret_data is None and p.delivery_mode.value == "manual" and p.miniapp_visible is False
     assert p.category.name == "Old" and p.sku.startswith("ACC-")
 
 
@@ -111,7 +110,7 @@ async def test_confirm_payment_is_applied_once(session, settings):
     r2 = await svc.confirm_payment(order.id, pay, 1000)
     r3 = await svc.confirm_payment(order.id, None, 1000)
     assert r1.applied and not r2.applied and not r3.applied
-    assert r1.order.status == OrderStatus.COMPLETED
+    assert r1.order.status == OrderStatus.PAID  # waits for manual hand-over
     await session.refresh(p)
     await session.refresh(pay)
     assert p.status == ProductStatus.SOLD and pay.status == PaymentStatus.CONFIRMED

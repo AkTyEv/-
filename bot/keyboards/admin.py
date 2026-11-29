@@ -14,7 +14,7 @@ def admin_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for text, section in [
         ("📊 Статистика", "stats"), ("🧾 Заказы на проверке", "orders_pending"),
-        ("⭐ К отправке звёзд", "orders_paid"), ("📚 Все заказы", "orders_all"),
+        ("📦 К выдаче", "orders_paid"), ("📚 Все заказы", "orders_all"),
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
         ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
@@ -52,8 +52,9 @@ def admin_order_actions(o: Order) -> InlineKeyboardMarkup:
     if o.status in (OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_CONFIRMATION):
         kb.button(text="✅ Подтвердить оплату", callback_data=AdminOrderCB(action="confirm", order_id=o.id))
         kb.button(text="⛔ Отклонить", callback_data=AdminOrderCB(action="reject", order_id=o.id))
-    if o.status == OrderStatus.PAID and o.type == OrderType.STARS:
-        kb.button(text="✅ Звёзды отправлены", callback_data=AdminOrderCB(action="deliver", order_id=o.id))
+    if o.status == OrderStatus.PAID:
+        kb.button(text="✅ Звёзды отправлены" if o.type == OrderType.STARS else "✅ Передано покупателю",
+                  callback_data=AdminOrderCB(action="deliver", order_id=o.id))
     kb.button(text="‹ Админ-панель", callback_data=AdminCB(section="menu"))
     kb.adjust(1)
     return kb.as_markup()
@@ -79,8 +80,10 @@ def admin_product_actions(p: Product, page: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="💰 Изменить цену", callback_data=AdminCB(section="price", item_id=p.id))
     kb.button(text="🗑 Удалить", callback_data=AdminCB(section="delete", item_id=p.id))
+    kb.button(text="📱 Скрыть из Mini App" if p.miniapp_visible else "📱 Показать в Mini App",
+              callback_data=AdminCB(section="miniapp_toggle", item_id=p.id, page=page))
     kb.button(text="‹ К каталогу", callback_data=AdminCB(section="products", page=page))
-    kb.adjust(2, 1)
+    kb.adjust(2, 1, 1)
     return kb.as_markup()
 
 

@@ -27,7 +27,6 @@ class AddProduct(StatesGroup):
     characteristics = State()
     description = State()
     price = State()
-    secret = State()
     confirm = State()
 
 

@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer,
     Numeric, String, Text, UniqueConstraint, text,
 )
+from sqlalchemy.sql.expression import false as sa_false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, utcnow
@@ -21,6 +22,12 @@ class ProductStatus(str, enum.Enum):
     RESERVED = "reserved"
     SOLD = "sold"
     DELETED = "deleted"
+
+
+class DeliveryMode(str, enum.Enum):
+    # The only supported mode: an operator hands the item over manually after payment.
+    # Automatic delivery of logins/passwords/sessions/2FA codes was removed from the project.
+    MANUAL = "manual"
 
 
 class OrderType(str, enum.Enum):
@@ -102,8 +109,13 @@ class Product(TimestampMixin, Base):
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     price: Mapped[Decimal] = mapped_column(Money, nullable=False)
     status: Mapped[ProductStatus] = mapped_column(_enum(ProductStatus), default=ProductStatus.AVAILABLE, nullable=False)
-    # Fernet-encrypted credentials, revealed to the buyer only after payment
-    secret_data: Mapped[str] = mapped_column(Text, nullable=False)
+    # LEGACY: Fernet-encrypted credentials of products created before automatic delivery was removed.
+    # Never read or sent anywhere; kept only until its purge is explicitly approved. New products: NULL.
+    secret_data: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivery_mode: Mapped[DeliveryMode] = mapped_column(_enum(DeliveryMode), default=DeliveryMode.MANUAL,
+                                                        server_default=DeliveryMode.MANUAL.value, nullable=False)
+    # Shown in the Mini App «📱 Telegram аккаунты» category (also needs MINIAPP_ACCOUNTS_ENABLED=true)
+    miniapp_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(), nullable=False)
     reserved_until: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
 

@@ -49,6 +49,8 @@ class Settings(BaseModel):
     # Telegram Mini App "Vladik shop": public HTTPS URL of the served index page (…/app/)
     miniapp_url: str = ""
     miniapp_testnet_only: bool = True
+    # «📱 Telegram аккаунты» category in the Mini App. Off until explicitly enabled after review.
+    miniapp_accounts_enabled: bool = False
     miniapp_init_data_max_age: int = Field(default=86400, ge=60)
 
     fragment_stars_url: str = "https://fragment.com/stars/buy"
@@ -112,6 +114,7 @@ def get_settings() -> Settings:
         "manual_payment_enabled": _env_bool("MANUAL_PAYMENT_ENABLED", True),
         "xrocket_allow_mainnet": _env_bool("XROCKET_ALLOW_MAINNET", False),
         "miniapp_testnet_only": _env_bool("MINIAPP_TESTNET_ONLY", True),
+        "miniapp_accounts_enabled": _env_bool("MINIAPP_ACCOUNTS_ENABLED", False),
     }
     for key in (
         "support_username", "shop_name", "database_url", "star_price",

@@ -19,7 +19,7 @@ from services.reviews import ReviewService
 from services.payments import PaymentProviderError, PaymentRegistry
 from services.payments.effects import handle_outcome
 from services.payments.checkout import CheckoutError, refresh_payment, start_payment
-from utils.formatting import DIV, h, money, order_card, order_title
+from utils.formatting import DIV, h, money, order_card, order_title, plain_decimal
 from utils.security import SecretBox
 
 router = Router(name="orders")
@@ -94,7 +94,7 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
     else:
         text += (f"🚀 <b>Оплата через xRocket</b>\n\n"
                  f"Цена заказа: <b>{money(order.total)}</b>\n"
-                 f"К оплате: <b>{payment.pay_amount} {h(payment.pay_asset or '')}</b>\n"
+                 f"К оплате: <b>{plain_decimal(payment.pay_amount)} {h(payment.pay_asset or '')}</b>\n"
                  f"Курс xRocket: 1 {h(payment.pay_asset or '')} = {format((payment.exchange_rate or 0).normalize(), 'f')} ₸\n\n"
                  "Нажмите «Перейти к оплате», оплатите счёт в @xRocket и вернитесь сюда. "
                  "Оплата подтверждается автоматически.")

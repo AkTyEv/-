@@ -4,7 +4,7 @@ from __future__ import annotations
 from config import Settings
 from services.notifications import Notifier
 from services.orders.fulfilment import deliver
-from utils.formatting import DIV, money
+from utils.formatting import DIV, money, plain_decimal
 from utils.security import SecretBox
 
 from .processing import Outcome
@@ -14,7 +14,7 @@ async def handle_outcome(outcome: Outcome, notifier: Notifier, box: SecretBox, s
     order, payment = outcome.order, outcome.payment
     if order is None:
         return
-    crypto = f"{payment.pay_amount} {payment.pay_asset}" if payment and payment.pay_amount else "—"
+    crypto = f"{plain_decimal(payment.pay_amount)} {payment.pay_asset}" if payment and payment.pay_amount else "—"
     if outcome.kind == "delivered":
         await deliver(order, notifier, box, settings)
     elif outcome.kind == "closed":

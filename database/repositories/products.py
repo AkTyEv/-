@@ -7,7 +7,7 @@ from decimal import Decimal
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.models import Category, Product, ProductStatus, utcnow
+from database.models import Category, DeliveryMode, Product, ProductStatus, utcnow
 
 
 class CategoryRepository:
@@ -27,7 +27,12 @@ class CategoryRepository:
         return cat
 
     async def get_by_name(self, name: str) -> Category | None:
-        return await self.s.scalar(select(Category).where(func.lower(Category.name) == name.lower()))
+        exact = await self.s.scalar(select(Category).where(Category.name == name))
+        if exact is not None:
+            return exact
+        # SQLite's lower() is ASCII-only, so compare case-insensitively in Python (Cyrillic names)
+        wanted = name.casefold()
+        return next((c for c in await self.list() if c.name.casefold() == wanted), None)
 
 
 class ProductRepository:
@@ -47,21 +52,30 @@ class ProductRepository:
     async def get(self, pid: int) -> Product | None:
         return await self.s.get(Product, pid)
 
+    async def get_for_miniapp(self, pid: int) -> Product | None:
+        return await self.s.scalar(select(Product).where(Product.id == pid, self._miniapp_filter()))
+
     async def get_by_sku(self, sku: str) -> Product | None:
         return await self.s.scalar(select(Product).where(Product.sku == sku.upper()))
 
     def _available_filter(self):
         return Product.status == ProductStatus.AVAILABLE
 
-    async def countries(self) -> list[tuple[str, int]]:
+    @staticmethod
+    def _miniapp_filter():
+        return and_(Product.status == ProductStatus.AVAILABLE, Product.miniapp_visible.is_(True),
+                    Product.delivery_mode == DeliveryMode.MANUAL)
+
+    async def countries(self, miniapp_only: bool = False) -> list[tuple[str, int]]:
+        where = self._miniapp_filter() if miniapp_only else self._available_filter()
         q = (select(Product.country, func.count(Product.id))
-             .where(self._available_filter()).group_by(Product.country).order_by(Product.country))
+             .where(where).group_by(Product.country).order_by(Product.country))
         return [(c, n) for c, n in (await self.s.execute(q)).all()]
 
     async def search(self, *, country: str | None = None, category_id: int | None = None,
                      text: str | None = None, max_price: Decimal | None = None,
-                     offset: int = 0, limit: int = 6) -> tuple[list[Product], int]:
-        cond = [self._available_filter()]
+                     offset: int = 0, limit: int = 6, miniapp_only: bool = False) -> tuple[list[Product], int]:
+        cond = [self._miniapp_filter() if miniapp_only else self._available_filter()]
         if country:
             cond.append(Product.country == country)
         if category_id:

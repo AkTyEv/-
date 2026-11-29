@@ -29,6 +29,14 @@ def money(value: Decimal | int | float, currency: str | None = None) -> str:
     return f"{s} {CURRENCY_SYMBOL}"
 
 
+def plain_decimal(value) -> str:
+    """Crypto amounts without exponent or trailing zeros: Decimal('32.6894000000') -> '32.6894'."""
+    if value is None:
+        return ""
+    d = Decimal(str(value)).normalize()
+    return format(d, "f")
+
+
 def h(text: str | None) -> str:
     return escape(text or "", quote=False)
 

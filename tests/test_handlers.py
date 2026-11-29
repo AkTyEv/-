@@ -18,7 +18,7 @@ async def add_product(sessionmaker, settings, country="USA", price="300"):
     async with sessionmaker() as s:
         p = await AdminService(s, SecretBox(settings.encryption_key)).add_product(
             ADMIN_ID, title="Аккаунт США", country=country, region="NY", characteristics="2018, Premium",
-            description="Чистый аккаунт", price=Decimal(price), secret="LOGIN:+15550101 PASS:secret", category_name=None)
+            description="Чистый аккаунт", price=Decimal(price), category_name=None)
         await s.commit()
         return p.id
 
@@ -97,7 +97,7 @@ async def test_account_purchase_reservation_and_delivery(harness, sessionmaker, 
     await harness.click(harness.button("🌍 USA"))
     await harness.click(harness.button("USA ·"))
     card = harness.mock.last_text()
-    assert "Аккаунт США" in card and "secret" not in card  # credentials hidden before payment
+    assert "Аккаунт США" in card
     await harness.click(harness.button("🛒 Купить"))
     await harness.click(harness.button("✅ Подтвердить"))
 
@@ -114,11 +114,17 @@ async def test_account_purchase_reservation_and_delivery(harness, sessionmaker, 
     await harness.click(f"o:pay:{order.id}:manual:0")
     await harness.click(harness.button("✅ Я оплатил"))
     await harness.click(f"ao:confirm:{order.id}", uid=ADMIN_ID, username="admin")
-    delivered = [t for t in harness.mock.sent_to(USER_ID) if "Данные для входа" in t]
-    assert delivered and "PASS:secret" in delivered[0]
-    assert not any("PASS:secret" in t for t in harness.mock.sent_to(OTHER_ID))
+    to_user = harness.mock.sent_to(USER_ID)
+    assert any(f"заказ #{order.id}" in t and "Менеджер свяжется" in t for t in to_user)
+    assert not any("Данные для входа" in t or "пароль" in t.lower() for t in to_user)
+    assert any("нужна ручная передача" in t for t in harness.mock.sent_to(ADMIN_ID))
     async with sessionmaker() as s:
         assert (await s.get(Product, pid)).status == ProductStatus.SOLD
+        assert (await s.get(Order, order.id)).status == OrderStatus.PAID
+    await harness.click(f"ao:deliver:{order.id}", uid=OTHER_ID, username="hacker")   # non-admin ignored
+    await harness.click(f"ao:deliver:{order.id}", uid=ADMIN_ID, username="admin")
+    assert any("выполнен" in t for t in harness.mock.sent_to(USER_ID))
+    async with sessionmaker() as s:
         assert (await s.get(Order, order.id)).status == OrderStatus.COMPLETED
 
 
@@ -177,13 +183,16 @@ async def test_admin_add_product_and_edit_price(harness, sessionmaker):
     await harness.message("abc", **a)
     assert "Некорректная цена" in harness.mock.last_text()
     await harness.message("199.90", **a)
-    await harness.message("+91 000 / pwd", **a)
-    assert "Сохранить?" in harness.mock.last_text()
+    assert "Сохранить?" in harness.mock.last_text() and "вручную" in harness.mock.last_text()
+    assert not any("пароль" in t.lower() or "session" in t for t in harness.mock.texts())
     await harness.click("cf:add_product:1", **a)
     assert "Товар добавлен" in harness.mock.last_text()
     async with sessionmaker() as s:
         p = await s.scalar(select(Product))
-        assert p.country == "India" and p.price == Decimal("199.90") and "pwd" not in p.secret_data
+        assert p.country == "India" and p.price == Decimal("199.90") and p.secret_data is None
+        assert p.delivery_mode.value == "manual" and not p.miniapp_visible
+    await harness.click(f"a:miniapp_toggle:0:{p.id}", **a)
+    assert "Mini App: показан" in harness.mock.last_text()
     await harness.click(f"a:price:0:{p.id}", **a)
     await harness.message("250", **a)
     await harness.click(f"a:delete:0:{p.id}", **a)

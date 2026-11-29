@@ -1,9 +1,13 @@
-"""Messages and actions that follow a confirmed payment."""
+"""Messages and actions that follow a confirmed payment.
+
+Automatic delivery of account credentials (logins, passwords, sessions, 2FA codes) has been
+removed from the project: every paid order is handed over manually by an operator, who then
+marks it completed. The buyer only receives a confirmation with the order number.
+"""
 from __future__ import annotations
 
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from bot.keyboards.reviews import review_prompt
 from config import Settings
 from database.models import Order, OrderType
 from services.fragment import stars_purchase_url
@@ -12,24 +16,32 @@ from utils.formatting import DIV, h, money, order_title
 from utils.security import SecretBox
 
 
-async def deliver(order: Order, notifier: Notifier, box: SecretBox, settings: Settings) -> None:
-    user_tg = order.user.telegram_id
-    if order.type == OrderType.ACCOUNT and order.product:
-        secret = box.decrypt(order.product.secret_data)
-        await notifier.send(user_tg, (
-            f"✅ <b>Оплата подтверждена · заказ #{order.id}</b>\n{DIV}\n"
-            f"{order_title(order)}\n🆔 <code>{h(order.product.sku)}</code>\n\n"
-            f"🔐 <b>Данные для входа:</b>\n<tg-spoiler>{h(secret)}</tg-spoiler>\n\n"
-            "⚠️ Сразу смените пароль и включите двухэтапную аутентификацию. "
-            "Никому не передавайте эти данные."))
-        await notifier.send(user_tg, "⭐ Будем рады вашему отзыву о покупке!", review_prompt(order.id))
+async def deliver(order: Order, notifier: Notifier, box: SecretBox | None, settings: Settings) -> None:
+    """`box` is accepted for call compatibility and intentionally unused: no secrets are ever sent."""
+    from bot.keyboards.callbacks import AdminOrderCB
+
+    user = order.user
+    if order.type == OrderType.ACCOUNT:
+        await notifier.send(user.telegram_id, (
+            f"✅ <b>Оплата подтверждена · заказ #{order.id}</b>\n{DIV}\n{order_title(order)}\n\n"
+            "Менеджер свяжется с вами для передачи заказа. Сохраните номер заказа — "
+            "он понадобится при обращении в поддержку."))
+        kb = InlineKeyboardBuilder()
+        kb.button(text="✅ Передано покупателю", callback_data=AdminOrderCB(action="deliver", order_id=order.id))
+        kb.adjust(1)
+        product = order.product
+        await notifier.admins((
+            f"📱 <b>Оплачен заказ #{order.id} — нужна ручная передача</b>\n{DIV}\n"
+            f"Товар: {h(product.title) if product else '—'} · <code>{h(product.sku) if product else '—'}</code>\n"
+            f"Покупатель: <code>{user.telegram_id}</code> {('@' + h(user.username)) if user.username else ''}\n"
+            f"Оплачено: {money(order.total, order.currency)}\n\n"
+            "Свяжитесь с покупателем, передайте заказ и нажмите «Передано покупателю»."), kb.as_markup())
         return
 
-    await notifier.send(user_tg, (
+    await notifier.send(user.telegram_id, (
         f"✅ <b>Оплата подтверждена · заказ #{order.id}</b>\n{DIV}\n{order_title(order)}\n\n"
         "⭐ Звёзды отправляются через официальный сервис Fragment. "
         "Вы получите уведомление сразу после зачисления."))
-    from bot.keyboards.callbacks import AdminOrderCB
     kb = InlineKeyboardBuilder()
     kb.button(text="🌐 Открыть Fragment", url=stars_purchase_url(
         settings.fragment_stars_url, order.recipient_username or "", order.stars_amount or 0))
