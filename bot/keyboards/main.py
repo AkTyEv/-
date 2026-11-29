@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from aiogram.types import InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.models import Order, OrderStatus, Product
@@ -16,10 +16,8 @@ def back(section: str = "home", text: str = "‹ Назад") -> InlineKeyboardM
     return kb.as_markup()
 
 
-def main_menu(is_admin: bool = False, miniapp_url: str = "") -> InlineKeyboardMarkup:
+def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
-    if miniapp_url:
-        kb.button(text="✨ Открыть Vladik shop", web_app=WebAppInfo(url=miniapp_url))
     kb.button(text="🛍 Магазин", callback_data=MenuCB(section="shop"))
     kb.button(text="⭐ Telegram Stars", callback_data=MenuCB(section="stars"))
     kb.button(text="📱 Telegram Accounts", callback_data=MenuCB(section="accounts"))
@@ -30,7 +28,7 @@ def main_menu(is_admin: bool = False, miniapp_url: str = "") -> InlineKeyboardMa
     kb.button(text="💬 Поддержка", callback_data=MenuCB(section="support"))
     if is_admin:
         kb.button(text="🛠 Админ-панель", callback_data=MenuCB(section="admin"))
-    kb.adjust(*([1] if miniapp_url else []), 1, 2, 2, 2, 2, 1)
+    kb.adjust(1, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 

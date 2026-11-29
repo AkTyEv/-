@@ -18,10 +18,11 @@ def admin_menu() -> InlineKeyboardMarkup:
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
         ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
+        ("💳 Реквизиты (KZT)", "manual_pay"),
     ]:
         kb.button(text=text, callback_data=AdminCB(section=section))
     kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
-    kb.adjust(2, 2, 2, 2, 2, 2, 1)
+    kb.adjust(2, 2, 2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
 
@@ -80,10 +81,8 @@ def admin_product_actions(p: Product, page: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="💰 Изменить цену", callback_data=AdminCB(section="price", item_id=p.id))
     kb.button(text="🗑 Удалить", callback_data=AdminCB(section="delete", item_id=p.id))
-    kb.button(text="📱 Скрыть из Mini App" if p.miniapp_visible else "📱 Показать в Mini App",
-              callback_data=AdminCB(section="miniapp_toggle", item_id=p.id, page=page))
     kb.button(text="‹ К каталогу", callback_data=AdminCB(section="products", page=page))
-    kb.adjust(2, 1, 1)
+    kb.adjust(2, 1)
     return kb.as_markup()
 
 

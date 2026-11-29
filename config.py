@@ -32,6 +32,12 @@ class Settings(BaseModel):
 
     manual_payment_enabled: bool = True
     manual_payment_details: str = ""
+    # Bank transfers reported with «Я оплатил» but not decided by an admin:
+    # remind admins every N hours (0 = off); cancel and release the reservation after M hours (0 = never),
+    # but never earlier than GRACE hours after the first warning actually delivered to an admin.
+    manual_confirmation_remind_hours: int = Field(default=12, ge=0, le=720)
+    manual_confirmation_timeout_hours: int = Field(default=72, ge=0, le=2160)
+    manual_confirmation_grace_hours: int = Field(default=24, ge=1, le=720)
     # xRocket Pay API (current Pay API, not Legacy). Testnet by default.
     xrocket_api_token: str = Field(default="", repr=False)
     xrocket_webhook_secret: str = Field(default="", repr=False)
@@ -45,13 +51,6 @@ class Settings(BaseModel):
     webhook_listen_host: str = "0.0.0.0"
     webhook_listen_port: int = 8080
     webhook_path: str = "/webhooks/xrocket"
-
-    # Telegram Mini App "Vladik shop": public HTTPS URL of the served index page (…/app/)
-    miniapp_url: str = ""
-    miniapp_testnet_only: bool = True
-    # «📱 Telegram аккаунты» category in the Mini App. Off until explicitly enabled after review.
-    miniapp_accounts_enabled: bool = False
-    miniapp_init_data_max_age: int = Field(default=86400, ge=60)
 
     fragment_stars_url: str = "https://fragment.com/stars/buy"
 
@@ -75,6 +74,15 @@ class Settings(BaseModel):
         return v
 
     @model_validator(mode="after")
+    def _check_manual_confirmation(self) -> "Settings":
+        remind, timeout = self.manual_confirmation_remind_hours, self.manual_confirmation_timeout_hours
+        if remind > 0 and timeout > 0 and remind >= timeout:
+            raise ValueError(
+                f"MANUAL_CONFIRMATION_REMIND_HOURS ({remind}) must be less than "
+                f"MANUAL_CONFIRMATION_TIMEOUT_HOURS ({timeout}); set either of them to 0 to disable it")
+        return self
+
+    @model_validator(mode="after")
     def _guard_mainnet(self) -> "Settings":
         self.xrocket_api_base_url = self.xrocket_api_base_url.rstrip("/")
         if (self.xrocket_api_token and self.xrocket_api_base_url == XROCKET_MAINNET_URL
@@ -88,10 +96,6 @@ class Settings(BaseModel):
     @property
     def xrocket_enabled(self) -> bool:
         return bool(self.xrocket_api_token)
-
-    @property
-    def miniapp_enabled(self) -> bool:
-        return self.miniapp_url.startswith("https://")
 
     @property
     def xrocket_is_testnet(self) -> bool:
@@ -113,15 +117,14 @@ def get_settings() -> Settings:
         "encryption_key": os.getenv("ENCRYPTION_KEY", ""),
         "manual_payment_enabled": _env_bool("MANUAL_PAYMENT_ENABLED", True),
         "xrocket_allow_mainnet": _env_bool("XROCKET_ALLOW_MAINNET", False),
-        "miniapp_testnet_only": _env_bool("MINIAPP_TESTNET_ONLY", True),
-        "miniapp_accounts_enabled": _env_bool("MINIAPP_ACCOUNTS_ENABLED", False),
     }
     for key in (
         "support_username", "shop_name", "database_url", "star_price",
         "stars_min", "stars_max", "reservation_minutes", "manual_payment_details",
+        "manual_confirmation_remind_hours", "manual_confirmation_timeout_hours", "manual_confirmation_grace_hours",
         "fragment_stars_url", "xrocket_api_token", "xrocket_webhook_secret", "xrocket_api_base_url",
         "xrocket_asset", "xrocket_amount_decimals", "xrocket_webhook_url", "webhook_listen_host",
-        "webhook_listen_port", "webhook_path", "miniapp_url", "miniapp_init_data_max_age",
+        "webhook_listen_port", "webhook_path",
     ):
         val = os.getenv(key.upper())
         if val not in (None, ""):

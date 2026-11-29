@@ -58,3 +58,7 @@ class BanFlow(StatesGroup):
     tg_id = State()
     reason = State()
     search = State()
+
+
+class ManualPayFlow(StatesGroup):
+    details = State()

@@ -114,7 +114,7 @@ class Product(TimestampMixin, Base):
     secret_data: Mapped[str | None] = mapped_column(Text, nullable=True)
     delivery_mode: Mapped[DeliveryMode] = mapped_column(_enum(DeliveryMode), default=DeliveryMode.MANUAL,
                                                         server_default=DeliveryMode.MANUAL.value, nullable=False)
-    # Shown in the Mini App «📱 Telegram аккаунты» category (also needs MINIAPP_ACCOUNTS_ENABLED=true)
+    # UNUSED: left over from the removed Mini App; kept in the schema to avoid a destructive migration.
     miniapp_visible: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false(), nullable=False)
     reserved_until: Mapped[datetime | None] = mapped_column(DateTime)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
@@ -288,3 +288,13 @@ class Ban(TimestampMixin, Base):
     @property
     def permanent(self) -> bool:
         return self.expires_at is None
+
+
+class AppSetting(Base):
+    """Admin-editable runtime settings (e.g. bank requisites). Values from .env are defaults only."""
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    updated_by: Mapped[int | None] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)

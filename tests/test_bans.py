@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
-from database.models import Ban, BanStatus, Log, Order, OrderStatus, Payment, PaymentStatus, Review, User, utcnow
+from database.models import Ban, BanStatus, Log, Order, OrderStatus, PaymentStatus, Review, User, utcnow
 from database.repositories import UserRepository
 from services.bans import BanError, BanService
 from services.orders.service import OrderError, OrderService
@@ -16,8 +16,7 @@ from services.payments.checkout import CheckoutError, start_payment
 from services.reviews import ReviewService
 
 from .conftest import ADMIN_ID, OTHER_ID, USER_ID
-from .test_miniapp import _client, auth
-from .test_payments import FakeXRocket, xr, xsettings  # noqa: F401  (fixtures)
+from .test_payments import xr, xsettings  # noqa: F401  (fixtures)
 
 ADMINS = [ADMIN_ID]
 A = dict(uid=ADMIN_ID, username="admin")
@@ -196,59 +195,3 @@ async def test_admin_search_and_admin_card(harness, settings):
     await harness.click("bn:new:0:0:", **A)
     await harness.message(str(ADMIN_ID), **A)
     assert "Нельзя заблокировать администратора" in harness.mock.last_text()
-
-
-# ---------------- Mini App ----------------
-@pytest.fixture
-async def mini(xsettings, sessionmaker):  # noqa: F811
-    client = await _client(xsettings, sessionmaker)
-    yield client
-    await client.close()
-
-
-async def test_miniapp_blocks_every_endpoint(mini, sessionmaker, xr):  # noqa: F811
-    r = await mini.post("/api/miniapp/orders", headers=auth(), json={"stars": 100, "request_id": "req-aaaaaaaaaaaaaaaa"})
-    oid = (await r.json())["id"]
-    async with sessionmaker() as s:
-        await BanService(s).ban(USER_ID, "чарджбэк", "forever", ADMIN_ID, ADMINS)
-        await s.commit()
-    calls = [("get", "/api/miniapp/bootstrap"), ("get", "/api/miniapp/orders"),
-             ("post", "/api/miniapp/orders"), ("get", f"/api/miniapp/orders/{oid}"),
-             ("post", f"/api/miniapp/orders/{oid}/pay"), ("post", f"/api/miniapp/orders/{oid}/refresh"),
-             ("post", f"/api/miniapp/orders/{oid}/cancel")]
-    for method, path in calls:
-        r = await getattr(mini, method)(path, headers=auth(), json={"stars": 100, "request_id": "req-bbbbbbbbbbbbbbbb"})
-        body = await r.json()
-        assert r.status == 403 and body["banned"] and body["permanent"] and body["reason"] == "чарджбэк", path
-    assert xr.created == []                                  # no invoice was created
-    async with sessionmaker() as s:
-        assert await s.scalar(select(func.count(Order.id))) == 1   # existing order kept, no new one
-        assert await s.scalar(select(func.count(Payment.id))) == 0
-
-
-async def test_miniapp_ban_uses_verified_identity_only(mini, sessionmaker):
-    async with sessionmaker() as s:
-        await BanService(s).ban(USER_ID, "спам", "forever", ADMIN_ID, ADMINS)
-        await s.commit()
-    # Another user cannot be denied (or impersonate) by tampering: only signed initData counts
-    assert (await mini.get("/api/miniapp/bootstrap", headers=auth(uid=OTHER_ID, username="other"))).status == 200
-    forged = {"Authorization": auth()["Authorization"].replace(str(USER_ID), str(OTHER_ID))}
-    assert (await mini.get("/api/miniapp/bootstrap", headers=forged)).status == 401
-
-
-async def test_miniapp_access_after_expiry(mini, sessionmaker):
-    async with sessionmaker() as s:
-        await BanService(s).ban(USER_ID, "флуд", "1h", ADMIN_ID, ADMINS)
-        await s.commit()
-    assert (await mini.get("/api/miniapp/bootstrap", headers=auth())).status == 403
-    async with sessionmaker() as s:
-        await rewind(s, USER_ID, 1)
-        await s.commit()
-    assert (await mini.get("/api/miniapp/bootstrap", headers=auth())).status == 200
-
-
-async def test_miniapp_ban_page_markup(mini):
-    js = await (await mini.get("/app/static/app.js")).text()
-    assert "Доступ ограничен" in js and "showBanned" in js and "ban-reason" in js
-
-

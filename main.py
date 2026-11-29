@@ -5,7 +5,7 @@ import asyncio
 import logging
 import sys
 
-from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
+from aiogram.types import BotCommand, MenuButtonDefault
 from aiohttp import web
 
 from bot.app import create_bot, create_dispatcher
@@ -16,7 +16,6 @@ from database.repositories import UserRepository
 from services.orders.workers import run_workers
 from services.payments.effects import handle_outcome
 from services.payments.webhook import create_webhook_app
-from miniapp.api import Ctx as MiniAppCtx, setup_miniapp
 
 
 async def main() -> None:
@@ -34,28 +33,24 @@ async def main() -> None:
     bot = create_bot(settings)
     dp = create_dispatcher(settings, sessionmaker, bot)
     worker = asyncio.create_task(run_workers(sessionmaker, settings, dp["payments"], dp["notifier"], dp["box"]))
+    # The shop works only through the Telegram bot (polling). An HTTP server is started solely
+    # for xRocket payment webhooks, and only when XROCKET_API_TOKEN is configured.
     runner = None
-    if settings.xrocket_enabled or settings.miniapp_enabled:
+    if settings.xrocket_enabled:
         async def on_outcome(outcome):
             await handle_outcome(outcome, dp["notifier"], dp["box"], settings)
 
-        web_app = create_webhook_app(sessionmaker, settings, on_outcome)
-        if settings.miniapp_enabled:
-            setup_miniapp(web_app, MiniAppCtx(sessionmaker, settings, dp["payments"], dp["notifier"], dp["box"]))
-        runner = web.AppRunner(web_app, access_log=None)
+        runner = web.AppRunner(create_webhook_app(sessionmaker, settings, on_outcome), access_log=None)
         await runner.setup()
         await web.TCPSite(runner, settings.webhook_listen_host, settings.webhook_listen_port).start()
         logging.getLogger(__name__).info(
-            "web server on %s:%s (xRocket: %s, Mini App: %s)", settings.webhook_listen_host,
-            settings.webhook_listen_port,
-            ("TESTNET" if settings.xrocket_is_testnet else "MAINNET") if settings.xrocket_enabled else "off",
-            "on" if settings.miniapp_enabled else "off")
+            "xRocket webhook server on %s:%s%s (%s)", settings.webhook_listen_host, settings.webhook_listen_port,
+            settings.webhook_path, "TESTNET" if settings.xrocket_is_testnet else "MAINNET")
     try:
         await bot.set_my_commands([BotCommand(command="start", description="Главное меню"),
                                    BotCommand(command="cancel", description="Отменить действие")])
-        if settings.miniapp_enabled:
-            await bot.set_chat_menu_button(menu_button=MenuButtonWebApp(
-                text="Vladik shop", web_app=WebAppInfo(url=settings.miniapp_url)))
+        # Reset a Web App menu button that an earlier version may have installed
+        await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:

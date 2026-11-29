@@ -49,6 +49,12 @@ class OrderRepository:
             Order.status == OrderStatus.PENDING_PAYMENT, Order.expires_at.is_not(None), Order.expires_at < utcnow()))
         return list(rows)
 
+    async def awaiting_confirmation_before(self, moment) -> list[Order]:
+        """Orders whose buyer reported a bank transfer before `moment` (status unchanged since then)."""
+        rows = await self.s.scalars(select(Order).where(
+            Order.status == OrderStatus.AWAITING_CONFIRMATION, Order.updated_at < moment).order_by(Order.id))
+        return list(rows)
+
     async def pending_payments(self, provider: str) -> list[Payment]:
         rows = await self.s.scalars(select(Payment).join(Order).where(
             Payment.provider == provider, Payment.status == PaymentStatus.PENDING,

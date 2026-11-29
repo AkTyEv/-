@@ -132,7 +132,7 @@ async def stars_confirm(call: CallbackQuery, state: FSMContext, user: User, sess
         await state.clear()
         return
     await state.clear()
-    await show_payment_methods(call, order, payments)
+    await show_payment_methods(call, order, payments, session, settings)
 
 
 @router.callback_query(StarsCB.filter(F.action == "confirm"))

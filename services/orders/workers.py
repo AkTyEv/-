@@ -50,6 +50,32 @@ async def expire_bans_once(sessionmaker, notifier: Notifier | None) -> int:
     return len(expired)
 
 
+async def manual_confirmations_once(sessionmaker, settings: Settings,
+                                    notifier: Notifier | None) -> tuple[int, int, int]:
+    """Remind admins about undecided bank transfers and cancel them after the timeout + grace period.
+
+    Order of operations matters for restarts and crashes:
+      1. cancellations are committed first (atomic per order);
+      2. reminders/warnings are sent;
+      3. only warnings that reached at least one admin are recorded — an undelivered warning
+         never starts the grace period, so an order is never cancelled without a seen warning.
+    Returns (reminders delivered, cancel warnings delivered, orders cancelled).
+    """
+    from services.payments import manual_flow
+    async with sessionmaker() as session:
+        plan = await manual_flow.process_unconfirmed(session, settings)
+        await session.commit()
+    if notifier is None:
+        return 0, 0, len(plan.cancelled)
+    reminded, warned = await manual_flow.notify_unconfirmed(notifier, settings, plan)
+    if reminded or warned:
+        async with sessionmaker() as session:
+            await manual_flow.record_delivered(session, reminded, manual_flow.REMINDER)
+            await manual_flow.record_delivered(session, warned, manual_flow.CANCEL_WARNING)
+            await session.commit()
+    return len(reminded), len(warned), len(plan.cancelled)
+
+
 async def reconcile_once(sessionmaker, settings: Settings, payments: PaymentRegistry, notifier: Notifier,
                          box: SecretBox) -> dict[str, int]:
     """Poll provider API for still-pending invoices: catches webhooks that never arrived."""
@@ -82,6 +108,7 @@ async def run_workers(sessionmaker, settings: Settings, payments: PaymentRegistr
         try:
             await expire_once(sessionmaker, settings, notifier, payments)
             await expire_bans_once(sessionmaker, notifier)
+            await manual_confirmations_once(sessionmaker, settings, notifier)
             await reconcile_once(sessionmaker, settings, payments, notifier, box)
         except asyncio.CancelledError:
             raise

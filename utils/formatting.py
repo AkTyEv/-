@@ -7,7 +7,7 @@ from database.models import Order, OrderStatus, OrderType, Product
 
 STATUS_LABELS = {
     OrderStatus.PENDING_PAYMENT: "🕓 Ожидает оплаты",
-    OrderStatus.AWAITING_CONFIRMATION: "🔎 Проверка оплаты",
+    OrderStatus.AWAITING_CONFIRMATION: "🔎 Ожидает подтверждения оплаты",
     OrderStatus.PAID: "💎 Оплачен · выполняется",
     OrderStatus.COMPLETED: "✅ Выполнен",
     OrderStatus.CANCELLED: "✖️ Отменён",

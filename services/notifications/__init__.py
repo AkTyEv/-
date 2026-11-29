@@ -29,9 +29,13 @@ class Notifier:
                 return False
         return False
 
-    async def admins(self, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+    async def admins(self, text: str, markup: InlineKeyboardMarkup | None = None) -> int:
+        """Send to every admin; returns how many admins actually received the message."""
+        delivered = 0
         for admin_id in self.admin_ids:
-            await self.send(admin_id, text, markup)
+            if await self.send(admin_id, text, markup):
+                delivered += 1
+        return delivered
 
     async def broadcast(self, chat_ids: list[int], text: str) -> tuple[int, int]:
         ok = fail = 0

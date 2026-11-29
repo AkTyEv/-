@@ -31,8 +31,7 @@ class AdminService:
         self.logs = LogRepository(session)
 
     async def add_product(self, actor: int, *, title: str, country: str, region: str, characteristics: str,
-                          description: str, price: Decimal, category_name: str | None,
-                          miniapp_visible: bool = False) -> Product:
+                          description: str, price: Decimal, category_name: str | None) -> Product:
         """New products never store credentials: delivery is always manual."""
         category_id = None
         if category_name:
@@ -41,7 +40,7 @@ class AdminService:
         product = await self.products.create(
             title=title, country=country, region=region, characteristics=characteristics,
             description=description, price=price, secret_data=None, delivery_mode=DeliveryMode.MANUAL,
-            miniapp_visible=miniapp_visible, category_id=category_id)
+            category_id=category_id)
         await self.s.refresh(product, ["category"])
         await self.logs.add("product_added", actor, f"{product.sku} {title} {price}")
         return product

@@ -13,6 +13,7 @@ from database.models import OrderStatus, OrderType
 from database.repositories import OrderRepository
 from services.notifications import Notifier
 from services.orders.fulfilment import deliver
+from services.payments import manual_flow
 from services.orders.service import OrderError, OrderService
 from utils.formatting import DIV, h, order_card
 from utils.security import SecretBox
@@ -21,6 +22,7 @@ router = Router(name="admin_orders")
 PER_PAGE = 10
 SECTIONS = {
     "orders_pending": ("🧾 Заказы на проверке", [OrderStatus.AWAITING_CONFIRMATION, OrderStatus.PENDING_PAYMENT]),
+    "orders_awaiting": ("💳 Переводы: ожидают подтверждения", [OrderStatus.AWAITING_CONFIRMATION]),
     "orders_paid": ("📦 Оплачены, ждут выдачи", [OrderStatus.PAID]),
     "orders_all": ("📚 Все заказы", list(OrderStatus)),
 }
@@ -55,6 +57,13 @@ async def confirm(call: CallbackQuery, callback_data: AdminOrderCB, session: Asy
                   notifier: Notifier, box: SecretBox) -> None:
     repo = OrderRepository(session)
     payment = await repo.latest_payment(callback_data.order_id)
+    order = await repo.get(callback_data.order_id)
+    try:
+        if order is not None:
+            manual_flow.check_confirmable(order, payment)
+    except manual_flow.ManualPaymentError as e:
+        await call.answer(str(e), show_alert=True)
+        return
     try:
         result = await OrderService(session, settings).confirm_payment(
             callback_data.order_id, payment if payment and payment.status.value == "pending" else None,
@@ -79,8 +88,9 @@ async def reject(call: CallbackQuery, callback_data: AdminOrderCB, session: Asyn
         return
     await session.commit()
     await notifier.send(order.user.telegram_id,
-                        f"⛔ <b>Оплата по заказу #{order.id} не подтверждена.</b>\n"
-                        "Если вы уверены, что оплатили, напишите в поддержку и приложите чек.")
+                        f"❌ <b>Оплата по заказу #{order.id} не подтверждена.</b>\n"
+                        "Платёж не найден на счёте, заказ отменён. Если вы уверены, что оплатили, "
+                        "напишите в поддержку и приложите чек.")
     await render(call, order_card(order) + "\n\n⛔ Платёж отклонён, заказ отменён.", admin_order_actions(order))
 
 

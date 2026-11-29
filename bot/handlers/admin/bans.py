@@ -45,7 +45,7 @@ def _menu_kb(bans: list[Ban], total: int, page: int) -> InlineKeyboardMarkup:
 async def _menu(event, session: AsyncSession, page: int = 0) -> None:
     bans, total = await BanService(session).list_active(page * PER_PAGE, PER_PAGE)
     text = (f"🚫 <b>Блокировки</b>\n{DIV}\nАктивных блокировок: <b>{total}</b>\n\n"
-            "Блокировка закрывает доступ к боту, Mini App, созданию заказов и счетов. "
+            "Блокировка закрывает доступ к боту, созданию заказов и счетов. "
             "Заказы, платежи и отзывы пользователя сохраняются.")
     await render(event, text, _menu_kb(bans, total, page))
 

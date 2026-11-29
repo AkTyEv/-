@@ -116,7 +116,7 @@ async def catalog_confirm(call: CallbackQuery, callback_data: CatalogCB, state: 
         await render(call, f"❌ {h(str(e))}", back("accounts"))
         return
     await state.clear()
-    await show_payment_methods(call, order, payments)
+    await show_payment_methods(call, order, payments, session, settings)
 
 
 @router.callback_query(CatalogCB.filter(F.action == "confirm"))

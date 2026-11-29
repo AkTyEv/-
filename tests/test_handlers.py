@@ -70,7 +70,7 @@ async def test_stars_full_flow_with_manual_confirmation(harness, sessionmaker):
     await harness.click(f"o:pay:{order_id}:manual:0")
     assert "Карта 0000" in harness.mock.last_text()
     await harness.click(harness.button("✅ Я оплатил"))
-    assert any("Новый платёж" in t for t in harness.mock.sent_to(ADMIN_ID))
+    assert any("проверьте поступление" in t for t in harness.mock.sent_to(ADMIN_ID))
 
     # non-admin cannot confirm payment
     await harness.click(f"ao:confirm:{order_id}", uid=OTHER_ID, username="hacker")
@@ -190,9 +190,7 @@ async def test_admin_add_product_and_edit_price(harness, sessionmaker):
     async with sessionmaker() as s:
         p = await s.scalar(select(Product))
         assert p.country == "India" and p.price == Decimal("199.90") and p.secret_data is None
-        assert p.delivery_mode.value == "manual" and not p.miniapp_visible
-    await harness.click(f"a:miniapp_toggle:0:{p.id}", **a)
-    assert "Mini App: показан" in harness.mock.last_text()
+        assert p.delivery_mode.value == "manual"
     await harness.click(f"a:price:0:{p.id}", **a)
     await harness.message("250", **a)
     await harness.click(f"a:delete:0:{p.id}", **a)

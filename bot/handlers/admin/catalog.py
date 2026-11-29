@@ -13,7 +13,6 @@ from bot.keyboards.callbacks import AdminCB, ConfirmCB
 from bot.states import AddProduct, EditPrice
 from bot.ui import render
 from config import Settings
-from database.models import ProductStatus
 from database.repositories import LogRepository, ProductRepository
 from services.admin import AdminService
 from utils.formatting import DIV, h, money, product_card
@@ -59,8 +58,7 @@ async def _advance(event, state: FSMContext, settings: Settings) -> None:
     await state.set_state(AddProduct.confirm)
     text = (f"➕ <b>Проверьте товар</b>\n{DIV}\n📱 {h(d['title'])}\n🌍 {h(d['country'])} {h(d.get('region', ''))}\n"
             f"🗂 {h(d.get('category') or '—')}\n⚙️ {h(d.get('characteristics', ''))}\n📝 {h(d.get('description', ''))}\n"
-            f"💰 {money(Decimal(d['price']), settings.currency)}\n📦 Выдача: вручную менеджером после оплаты\n"
-            f"📱 В Mini App: скрыт (включается в карточке товара)\n\nСохранить?")
+            f"💰 {money(Decimal(d['price']), settings.currency)}\n📦 Выдача: вручную менеджером после оплаты\n\nСохранить?")
     await render(event, text, yes_no("add_product"))
 
 
@@ -123,8 +121,7 @@ async def product(call: CallbackQuery, callback_data: AdminCB, session: AsyncSes
     if p is None:
         await call.answer("Не найден", show_alert=True)
         return
-    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}"
-                 + f"\nMini App: {'показан' if p.miniapp_visible else 'скрыт'}",
+    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}",
                  admin_product_actions(p, callback_data.page))
 
 
@@ -159,18 +156,3 @@ async def price_set(message: Message, state: FSMContext, session: AsyncSession, 
         return
     await LogRepository(session).add("price_changed", message.from_user.id, f"product={pid} price={price}")
     await message.answer(f"✅ Новая цена: {money(price, settings.currency)}", reply_markup=admin_back("products"))
-
-
-@router.callback_query(AdminCB.filter(F.section == "miniapp_toggle"))
-async def miniapp_toggle(call: CallbackQuery, callback_data: AdminCB, session: AsyncSession,
-                         settings: Settings) -> None:
-    p = await ProductRepository(session).get(callback_data.item_id)
-    if p is None or p.status == ProductStatus.DELETED:
-        await call.answer("Товар не найден", show_alert=True)
-        return
-    p.miniapp_visible = not p.miniapp_visible
-    await LogRepository(session).add("product_miniapp_visible", call.from_user.id, f"{p.sku} -> {p.miniapp_visible}")
-    await session.flush()
-    await render(call, product_card(p, settings.currency) + f"\nСтатус: {p.status.value}"
-                 + f"\nMini App: {'показан' if p.miniapp_visible else 'скрыт'}",
-                 admin_product_actions(p, callback_data.page))

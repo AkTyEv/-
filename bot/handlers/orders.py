@@ -4,10 +4,9 @@ import logging
 
 from aiogram import F, Router
 from aiogram.types import CallbackQuery
-from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.keyboards.callbacks import AdminOrderCB, OrderCB
+from bot.keyboards.callbacks import OrderCB
 from bot.keyboards.main import back, order_actions, orders_list, payment_methods
 from bot.ui import render
 from config import Settings
@@ -15,11 +14,11 @@ from database.models import Order, OrderStatus, PaymentStatus, User
 from database.repositories import OrderRepository
 from services.notifications import Notifier
 from services.orders.service import OrderService
-from services.reviews import ReviewService
-from services.payments import PaymentProviderError, PaymentRegistry
-from services.payments.effects import handle_outcome
+from services.payments import PaymentProviderError, PaymentRegistry, manual_flow
 from services.payments.checkout import CheckoutError, refresh_payment, start_payment
-from utils.formatting import DIV, h, money, order_card, order_title, plain_decimal
+from services.payments.effects import handle_outcome
+from services.reviews import ReviewService
+from utils.formatting import DIV, h, money, order_card, plain_decimal
 from utils.security import SecretBox
 
 router = Router(name="orders")
@@ -27,8 +26,9 @@ log = logging.getLogger(__name__)
 PER_PAGE = 8
 
 
-async def show_payment_methods(call: CallbackQuery, order: Order, payments: PaymentRegistry) -> None:
-    providers = payments.available()
+async def show_payment_methods(call: CallbackQuery, order: Order, payments: PaymentRegistry,
+                               session: AsyncSession, settings: Settings) -> None:
+    providers = await payments.offered(session, settings)
     if not providers:
         await render(call, order_card(order) + "\n\n⚠️ Оплата временно недоступна. Обратитесь в поддержку.",
                      order_actions(order))
@@ -64,12 +64,12 @@ async def order_view(call: CallbackQuery, callback_data: OrderCB, user: User, se
 
 @router.callback_query(OrderCB.filter(F.action == "methods"))
 async def order_methods(call: CallbackQuery, callback_data: OrderCB, user: User, session: AsyncSession,
-                        payments: PaymentRegistry) -> None:
+                        payments: PaymentRegistry, settings: Settings) -> None:
     order = await _own_order(callback_data, user, session)
     if order is None or order.status != OrderStatus.PENDING_PAYMENT:
         await call.answer("Заказ недоступен для оплаты", show_alert=True)
         return
-    await show_payment_methods(call, order, payments)
+    await show_payment_methods(call, order, payments, session, settings)
 
 
 @router.callback_query(OrderCB.filter(F.action == "pay"))
@@ -77,7 +77,9 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
                     settings: Settings, payments: PaymentRegistry) -> None:
     order = await _own_order(callback_data, user, session)
     provider = payments.get(callback_data.provider)
-    if order is None or provider is None or order.status != OrderStatus.PENDING_PAYMENT:
+    offered = {p.name for p in await payments.offered(session, settings)}
+    if order is None or provider is None or provider.name not in offered \
+            or order.status != OrderStatus.PENDING_PAYMENT:
         await call.answer("Оплата недоступна", show_alert=True)
         return
     try:
@@ -87,10 +89,11 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
         return
     text = order_card(order) + f"\n{DIV}\n"
     if provider.name == "manual":
-        text += (f"💳 <b>Оплата по реквизитам</b>\n\n{h(settings.manual_payment_details)}\n\n"
+        cfg = await manual_flow.get_config(session, settings)
+        text += (f"💳 <b>Перевод по реквизитам (KZT)</b>\n\n{h(cfg.details)}\n\n"
                  f"Сумма: <b>{money(order.total, order.currency)}</b>\n"
-                 f"Комментарий к платежу: <code>{h(payment.external_id)}</code>\n\n"
-                 "После перевода нажмите «✅ Я оплатил» — администратор проверит платёж.")
+                 f"Назначение платежа: <code>{h(manual_flow.payment_purpose(payment))}</code>\n\n"
+                 "После перевода нажмите «✅ Я оплатил» — администратор проверит поступление.")
     else:
         text += (f"🚀 <b>Оплата через xRocket</b>\n\n"
                  f"Цена заказа: <b>{money(order.total)}</b>\n"
@@ -108,23 +111,15 @@ async def order_paid(call: CallbackQuery, callback_data: OrderCB, user: User, se
     if order is None:
         await call.answer("Заказ не найден", show_alert=True)
         return
-    payment = await OrderRepository(session).latest_payment(order.id)
-    if payment is None or payment.provider != "manual" or payment.status != PaymentStatus.PENDING:
-        await call.answer("Сначала выберите способ оплаты", show_alert=True)
-        return
-    if not await OrderService(session, settings).report_manual_payment(order):
-        await call.answer("Статус заказа уже обновлён", show_alert=True)
+    already = order.status == OrderStatus.AWAITING_CONFIRMATION
+    try:
+        payment = await manual_flow.report_paid(session, settings, order, user.telegram_id)
+    except manual_flow.ManualPaymentError as e:
+        await call.answer(str(e), show_alert=True)
         return
     await session.commit()
-    kb = InlineKeyboardBuilder()
-    kb.button(text="✅ Подтвердить", callback_data=AdminOrderCB(action="confirm", order_id=order.id))
-    kb.button(text="⛔ Отклонить", callback_data=AdminOrderCB(action="reject", order_id=order.id))
-    kb.adjust(2)
-    await notifier.admins(
-        f"💳 <b>Новый платёж на проверку · #{order.id}</b>\n{DIV}\n{order_title(order)}\n"
-        f"Покупатель: <code>{user.telegram_id}</code> {('@' + h(user.username)) if user.username else ''}\n"
-        f"Сумма: <b>{money(order.total, order.currency)}</b>\nКомментарий: <code>{h(payment.external_id)}</code>",
-        kb.as_markup())
+    if not already:
+        await manual_flow.notify_admins(notifier, order, payment)
     await render(call, order_card(order) + "\n\n🔎 Платёж отправлен на проверку. Мы уведомим вас о результате.",
                  order_actions(order))
 

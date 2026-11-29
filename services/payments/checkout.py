@@ -1,4 +1,4 @@
-"""Shared payment flow used by both the Telegram bot and the Mini App."""
+"""Payment flow (invoice creation and status refresh) used by the Telegram bot."""
 from __future__ import annotations
 
 import logging

@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import re
+import sqlite3
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
 import asyncio
 from datetime import timedelta
 from decimal import Decimal
@@ -37,7 +43,7 @@ async def test_registration_is_idempotent(session):
 
 async def test_new_products_store_no_credentials(session, settings):
     p = await make_product(session, settings)
-    assert p.secret_data is None and p.delivery_mode.value == "manual" and p.miniapp_visible is False
+    assert p.secret_data is None and p.delivery_mode.value == "manual"
     assert p.category.name == "Old" and p.sku.startswith("ACC-")
 
 
@@ -237,3 +243,45 @@ def test_currency_fixed_to_kzt(monkeypatch):
         assert config.get_settings().currency == "KZT"
     finally:
         config.get_settings.cache_clear()
+
+
+# ---------------- whole-project guarantees (moved from the removed Mini App tests) ----------------
+def test_secret_data_is_never_read_by_code():
+    """secret_data may only appear in the model, migrations and tests — never read or sent."""
+    offenders = []
+    for path in ROOT.rglob("*.py"):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel.startswith((".venv/", "tests/", "database/migrations/")) or rel == "database/models/entities.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if re.search(r"secret_data|\.decrypt\(", text) and rel not in ("utils/security.py", "services/admin/__init__.py"):
+            offenders.append(rel)
+        if rel == "services/admin/__init__.py" and re.search(r"secret_data=(?!None)", text):
+            offenders.append(rel)
+    assert offenders == []
+
+
+def test_migration_backup_and_legacy_data_kept(tmp_path):
+    from database.migrate import alembic_config, upgrade_to_head
+    from alembic import command
+    db = tmp_path / "market.db"
+    url = f"sqlite+aiosqlite:///{db}"
+    command.upgrade(alembic_config(url), "0004")
+    con = sqlite3.connect(db)
+    con.execute("insert into users(id,telegram_id,is_banned,last_seen_at,created_at) values(1,5,0,'2026-01-01','2026-01-01')")
+    con.execute("insert into products(id,sku,title,country,region,characteristics,description,price,status,secret_data,"
+                "updated_at,created_at) values(1,'ACC-OLD','Old','USA','','','',100,'sold','cipher','2026-01-01','2026-01-01')")
+    con.execute("insert into orders(id,user_id,type,status,product_id,amount,discount,total,currency,idempotency_key,"
+                "updated_at,created_at) values(1,1,'account','completed',1,100,0,100,'KZT','k','2026-01-01','2026-01-01')")
+    con.commit()
+    con.close()
+    backup = upgrade_to_head(url)
+    assert backup is not None and backup.exists() and "before-0004-to-" in backup.name
+    b = sqlite3.connect(backup)
+    assert b.execute("select version_num from alembic_version").fetchone() == ("0004",)
+    b.close()
+    con = sqlite3.connect(db)
+    assert con.execute("select secret_data, delivery_mode, miniapp_visible from products").fetchone() == ("cipher", "manual", 0)
+    assert con.execute("select status from orders").fetchone() == ("completed",)
+    con.close()
+    assert upgrade_to_head(url) is None          # nothing pending → no extra backup

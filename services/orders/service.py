@@ -140,11 +140,46 @@ class OrderService:
             exchange_rate=exchange_rate))
 
     async def report_manual_payment(self, order: Order) -> bool:
+        """Buyer says they made a bank transfer. Moves PENDING_PAYMENT -> AWAITING_CONFIRMATION only.
+
+        Never confirms anything. Self-contained checks (callers may add their own):
+          * the buyer is not banned;
+          * the latest payment is a pending manual (bank transfer) payment;
+          * its amount/currency equal the order total.
+        Returns False if the order is not awaiting payment anymore (repeated tap, cancelled, expired).
+        Raises OrderError when a rule is violated.
+        """
+        if await BanService(self.s).active_ban(order.user.telegram_id) is not None:
+            raise OrderError("Доступ к покупкам ограничен.")
+        payment = await self.orders.latest_payment(order.id)
+        if payment is None or payment.provider != "manual" or payment.status != PaymentStatus.PENDING:
+            raise OrderError("Сначала выберите оплату переводом по реквизитам.")
+        if payment.amount != order.total or payment.currency != order.currency:
+            raise OrderError("Сумма счёта не совпадает с заказом. Обратитесь в поддержку.")
         ok = await self.orders.transition(order.id, [OrderStatus.PENDING_PAYMENT], OrderStatus.AWAITING_CONFIRMATION)
         if ok:
             await self.logs.add("payment_reported", order.user.telegram_id, f"order={order.id}")
             await self.s.refresh(order)
         return ok
+
+    async def cancel_unconfirmed(self, order_id: int, reason: str) -> Order | None:
+        """Close a bank-transfer order that no admin confirmed in time: releases the reserved product.
+
+        Used by the background worker after MANUAL_CONFIRMATION_TIMEOUT_HOURS. Compare-and-set, so it
+        cannot race with an admin decision: whichever happens first wins, the other becomes a no-op.
+        """
+        order = await self.orders.get(order_id)
+        if order is None:
+            return None
+        if not await self.orders.transition(order.id, [OrderStatus.AWAITING_CONFIRMATION], OrderStatus.CANCELLED):
+            return None
+        await self._release(order)
+        payment = await self.orders.latest_payment(order.id)
+        if payment:
+            await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.REJECTED)
+        await self.logs.add("manual_payment_timeout", None, f"order={order.id} reason={reason}")
+        await self.s.refresh(order)
+        return order
 
     async def confirm_payment(self, order_id: int, payment: Payment | None, actor: int | None) -> ConfirmResult:
         order = await self.orders.get(order_id)
