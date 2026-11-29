@@ -76,6 +76,7 @@
     if (!res.ok) {
       const err = new Error((data && data.error) || "Ошибка сервера");
       err.status = res.status;
+      if (res.status === 403 && data && data.banned) { err.banned = true; showBanned(data); }
       throw err;
     }
     return data;
@@ -203,7 +204,7 @@
   }
 
   function render() {
-    if (!state.boot) return;
+    if (!state.boot || document.getElementById("banned")) return;
     const screens = { home: homeScreen, catalog: catalogScreen, orders: ordersScreen, profile: profileScreen };
     view(...screens[state.tab]());
   }
@@ -293,7 +294,7 @@
         state.cart = null;
         haptic("ok");
         renderOrder(paid);
-      } catch (err) { haptic("error"); renderCart(err.message); }
+      } catch (err) { if (err.banned) return; haptic("error"); renderCart(err.message); }
     });
   }
 
@@ -371,6 +372,41 @@
   }
   function backToBot() { if (tg) tg.close(); }
 
+  /* ---------- Access restricted (ban decided by the server only) ---------- */
+  function showBanned(info) {
+    stopPolling();
+    state.boot = null;
+    $("sheet").hidden = true;
+    $("sheet-backdrop").hidden = true;
+    $("tabbar").hidden = true;
+    $("net-badge").hidden = true;
+    if (tg && tg.BackButton) tg.BackButton.hide();
+    let until = null;
+    if (info.until) {
+      const d = new Date(info.until);
+      until = "до " + d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" }) + ", " +
+        d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+    }
+    const lock = document.createElementNS(svgNS, "svg");
+    lock.setAttribute("viewBox", "0 0 24 24");
+    lock.setAttribute("class", "ban-icon");
+    const p = document.createElementNS(svgNS, "path");
+    p.setAttribute("d", "M7 10V7a5 5 0 0 1 10 0v3M5.5 10h13v11h-13zM12 14v3");
+    lock.append(p);
+    view(el("section", { class: "banned", id: "banned" },
+      lock,
+      el("div", { class: "eyebrow" }, "Vladik shop"),
+      el("h1", {}, "Доступ ограничен"),
+      el("p", { class: "muted" }, info.permanent ? "Администрация ограничила ваш доступ к магазину."
+        : "Ваш доступ к магазину временно приостановлен администрацией."),
+      el("div", { class: "card kv" },
+        info.reason ? el("div", { class: "row" }, el("span", { class: "k" }, "Причина"), el("span", { class: "v", id: "ban-reason" }, info.reason)) : null,
+        el("div", { class: "row" }, el("span", { class: "k" }, "Срок"),
+          el("span", { class: "v", id: "ban-until" }, info.permanent ? "Бессрочно" : (until || "—")))),
+      el("p", { class: "hint" }, "Ваши заказы и платежи сохранены. Если вы считаете это ошибкой, напишите в поддержку."),
+      el("div", { class: "btn-row" }, el("button", { class: "btn btn-ghost", onclick: backToBot }, "Вернуться в бота"))));
+  }
+
   /* ---------- Boot ---------- */
   async function boot() {
     if (tg) {
@@ -390,6 +426,7 @@
     try {
       state.boot = await api("/bootstrap");
     } catch (e) {
+      if (e.banned) return;
       view(el("div", { class: "card empty" }, el("h3", {}, "Не удалось загрузить магазин"), el("p", {}, e.message),
         el("button", { class: "btn btn-ghost", onclick: boot }, "Повторить")));
       return;

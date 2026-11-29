@@ -10,8 +10,7 @@ from bot.keyboards.admin import admin_user_actions, admin_users
 from bot.keyboards.callbacks import AdminCB
 from bot.states import FindUser
 from bot.ui import render
-from config import Settings
-from database.repositories import LogRepository, OrderRepository, UserRepository
+from database.repositories import OrderRepository, UserRepository
 from utils.formatting import DIV, h
 
 router = Router(name="admin_users")
@@ -54,18 +53,3 @@ async def find_result(message: Message, state: FSMContext, session: AsyncSession
     await state.clear()
     text, kb = await _card(session, int(message.text.strip()))
     await message.answer(text or "Пользователь не найден.", reply_markup=kb or admin_users())
-
-
-@router.callback_query(AdminCB.filter(F.section.in_({"ban", "unban"})))
-async def ban(call: CallbackQuery, callback_data: AdminCB, session: AsyncSession, settings: Settings) -> None:
-    banned = callback_data.section == "ban"
-    if banned and callback_data.item_id in settings.admin_ids:
-        await call.answer("Нельзя заблокировать администратора", show_alert=True)
-        return
-    await UserRepository(session).set_banned(callback_data.item_id, banned)
-    await LogRepository(session).add("user_banned" if banned else "user_unbanned", call.from_user.id,
-                                     str(callback_data.item_id))
-    await session.flush()
-    session.expire_all()
-    text, kb = await _card(session, callback_data.item_id)
-    await render(call, text or "Не найден", kb or admin_users())

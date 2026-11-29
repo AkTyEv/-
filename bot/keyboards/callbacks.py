@@ -52,3 +52,10 @@ class AdminReviewCB(CallbackData, prefix="ar"):
     review_id: int = 0
     status: str = "pending"
     page: int = 0
+
+
+class BanCB(CallbackData, prefix="bn"):
+    action: str  # menu | list | view | new | dur | unban | search
+    tg_id: int = 0
+    page: int = 0
+    dur: str = ""

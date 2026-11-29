@@ -17,11 +17,11 @@ def admin_menu() -> InlineKeyboardMarkup:
         ("⭐ К отправке звёзд", "orders_paid"), ("📚 Все заказы", "orders_all"),
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
-        ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"),
+        ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
     ]:
         kb.button(text=text, callback_data=AdminCB(section=section))
     kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
-    kb.adjust(2, 2, 2, 2, 2, 1, 1)
+    kb.adjust(2, 2, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -104,9 +104,11 @@ def admin_users() -> InlineKeyboardMarkup:
 
 
 def admin_user_actions(tg_id: int, banned: bool) -> InlineKeyboardMarkup:
+    from .callbacks import BanCB
     kb = InlineKeyboardBuilder()
-    kb.button(text="✅ Разблокировать" if banned else "⛔ Заблокировать",
-              callback_data=AdminCB(section="unban" if banned else "ban", item_id=tg_id))
+    kb.button(text="✅ Разблокировать" if banned else "🚫 Заблокировать",
+              callback_data=BanCB(action="unban" if banned else "new", tg_id=tg_id))
+    kb.button(text="🔎 Подробнее / история блокировок", callback_data=BanCB(action="view", tg_id=tg_id))
     kb.button(text="‹ Пользователи", callback_data=AdminCB(section="users"))
     kb.adjust(1)
     return kb.as_markup()

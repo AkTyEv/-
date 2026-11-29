@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import Settings
 from database.models import Order, OrderStatus, OrderType, PaymentStatus, User
 from database.repositories import OrderRepository, UserRepository
+from services.bans import BanService
 from services.notifications import Notifier
 from services.orders.service import OrderError, OrderService
 from services.payments import PaymentProviderError, PaymentRegistry
@@ -88,9 +89,14 @@ def setup_miniapp(app: web.Application, ctx: Ctx) -> None:
             return _error(401, f"unauthorized: {e}")
         async with ctx.sessionmaker() as session:
             user, _ = await UserRepository(session).upsert(wa.id, wa.username, wa.first_name)
-            if user.is_banned:
+            ban = None if wa.id in settings.admin_ids else await BanService(session).active_ban(wa.id)
+            if ban is not None:
                 await session.commit()
-                return _error(403, "Доступ ограничен")
+                return web.json_response({
+                    "error": "Доступ ограничен", "banned": True, "reason": ban.reason or None,
+                    "permanent": ban.expires_at is None,
+                    "until": ban.expires_at.isoformat() + "Z" if ban.expires_at else None,
+                }, status=403)
             request["session"], request["user"], request["user_id"] = session, user, user.id
             request["tg_id"] = user.telegram_id
             try:

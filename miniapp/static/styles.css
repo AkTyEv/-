@@ -205,3 +205,10 @@ h3 { font-size: 21px; }
   .hero h2 { font-size: 29px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+.banned { text-align: center; padding: 34px 4px 10px; animation: rise .5s var(--ease); }
+.banned h1 { margin: 10px 0 10px; }
+.banned .card { text-align: left; margin-top: 22px; }
+.ban-icon { width: 64px; height: 64px; padding: 16px; border-radius: 50%; color: var(--gold); border: 1px solid var(--line);
+  background: radial-gradient(circle at 30% 30%, rgba(201,169,106,.14), transparent 70%);
+  fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; margin-bottom: 14px; }

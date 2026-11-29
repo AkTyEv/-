@@ -19,6 +19,7 @@ from database.models import (
     Transaction, TransactionType, User, utcnow,
 )
 from database.repositories import LogRepository, OrderRepository, ProductRepository, PromocodeRepository
+from services.bans import BanService
 
 MAX_ACTIVE_ORDERS = 5
 CENT = Decimal("0.01")
@@ -75,7 +76,7 @@ class OrderService:
 
     # ---------- creation ----------
     async def _guard(self, user: User) -> None:
-        if user.is_banned:
+        if await BanService(self.s).active_ban(user.telegram_id) is not None:
             raise OrderError("Доступ к покупкам ограничен.")
         if await self.orders.count_active_for_user(user.id) >= MAX_ACTIVE_ORDERS:
             raise OrderError("У вас слишком много неоплаченных заказов. Оплатите или отмените их.")

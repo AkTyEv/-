@@ -202,10 +202,14 @@ async def test_without_xrocket_payment_unavailable(mini_noxr):
 
 async def test_banned_user_rejected(mini, sessionmaker):
     await mini.get("/api/miniapp/bootstrap", headers=auth())
+    from services.bans import BanService
     async with sessionmaker() as s:
-        await UserRepository(s).set_banned(USER_ID, True)
+        await BanService(s).ban(USER_ID, "мошенничество", "7d", 1000, [1000])
         await s.commit()
-    assert (await mini.get("/api/miniapp/bootstrap", headers=auth())).status == 403
+    r = await mini.get("/api/miniapp/bootstrap", headers=auth())
+    data = await r.json()
+    assert r.status == 403 and data["banned"] is True and data["reason"] == "мошенничество"
+    assert data["permanent"] is False and data["until"].endswith("Z")
 
 
 async def test_static_and_security_headers(mini):

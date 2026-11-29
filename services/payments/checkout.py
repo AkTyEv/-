@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from config import Settings
 from database.models import Order, OrderStatus, Payment, PaymentStatus
 from database.repositories import OrderRepository
+from services.bans import BanService
 from services.orders.service import OrderService
 
 from .base import PaymentProvider, PaymentProviderError
@@ -25,6 +26,8 @@ async def start_payment(session: AsyncSession, settings: Settings, provider: Pay
     """Return the pending payment for this provider, creating an invoice only if none exists (idempotent)."""
     if order.status != OrderStatus.PENDING_PAYMENT:
         raise CheckoutError("Заказ недоступен для оплаты.")
+    if await BanService(session).active_ban(customer_tg_id) is not None:
+        raise CheckoutError("Доступ к покупкам ограничен.")
     repo = OrderRepository(session)
     payment = await repo.latest_payment(order.id)
     if payment and payment.status == PaymentStatus.PENDING and payment.provider == provider.name:

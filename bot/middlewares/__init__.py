@@ -8,7 +8,10 @@ from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, Message, TelegramObject, Update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import html
+
 from database.repositories import UserRepository
+from services.bans import BanService, ban_until_text
 
 log = logging.getLogger(__name__)
 
@@ -44,15 +47,19 @@ class UserMiddleware(BaseMiddleware):
         if created:
             log.info("new user registered: %s", tg_user.id)
         data["user"] = user
-        if user.is_banned and tg_user.id not in data["settings"].admin_ids:
-            if isinstance(event, Update):
-                inner = event.callback_query or event.message
-                if isinstance(inner, CallbackQuery):
-                    await inner.answer("⛔ Доступ ограничен", show_alert=True)
-                elif isinstance(inner, Message):
-                    await inner.answer("⛔ Ваш доступ к магазину ограничен. Обратитесь в поддержку.")
-            await session.commit()
-            return None
+        if tg_user.id not in data["settings"].admin_ids:
+            ban = await BanService(session).active_ban(tg_user.id)
+            if ban is not None:
+                text = (f"⛔ Ваш доступ к магазину ограничен {ban_until_text(ban)}.\n"
+                        f"Причина: {ban.reason}\nЕсли это ошибка, обратитесь в поддержку.")
+                if isinstance(event, Update):
+                    inner = event.callback_query or event.message
+                    if isinstance(inner, CallbackQuery):
+                        await inner.answer(text[:200], show_alert=True)
+                    elif isinstance(inner, Message):
+                        await inner.answer(html.escape(text))
+                await session.commit()
+                return None
         return await handler(event, data)
 
 

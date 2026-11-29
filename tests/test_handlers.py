@@ -211,10 +211,12 @@ async def test_promocode_flow(harness, sessionmaker):
 
 async def test_ban_blocks_user(harness):
     await harness.message("/start")
-    await harness.click(f"a:ban:0:{USER_ID}", uid=ADMIN_ID, username="admin")
+    await harness.click(f"bn:new:{USER_ID}:0:", uid=ADMIN_ID, username="admin")
+    await harness.message("спам", uid=ADMIN_ID, username="admin")
+    await harness.click(f"bn:dur:{USER_ID}:0:forever", uid=ADMIN_ID, username="admin")
     await harness.message("/start")
     assert "ограничен" in harness.mock.last_text()
-    await harness.click(f"a:ban:0:{ADMIN_ID}", uid=ADMIN_ID, username="admin")
+    await harness.click(f"bn:new:{ADMIN_ID}:0:", uid=ADMIN_ID, username="admin")
     assert "Нельзя" in harness.mock.alerts()[-1]
 
 

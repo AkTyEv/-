@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from config import Settings
 from database.models import Payment
 from database.repositories import OrderRepository
+from services.bans import BanService
 from services.notifications import Notifier
 from services.orders.service import OrderService
 from services.payments import PaymentProviderError, PaymentRegistry
@@ -36,6 +37,16 @@ async def expire_once(sessionmaker: async_sessionmaker[AsyncSession], settings: 
     if notifier:
         for o in expired:
             await notifier.send(o.user.telegram_id, f"⌛ Время оплаты заказа #{o.id} истекло, резерв снят.")
+    return len(expired)
+
+
+async def expire_bans_once(sessionmaker, notifier: Notifier | None) -> int:
+    async with sessionmaker() as session:
+        expired = await BanService(session).expire_due()
+        await session.commit()
+    if notifier:
+        for ban in expired:
+            await notifier.admins(f"🔓 Срок блокировки истёк: <code>{ban.telegram_id}</code> — доступ восстановлен.")
     return len(expired)
 
 
@@ -70,6 +81,7 @@ async def run_workers(sessionmaker, settings: Settings, payments: PaymentRegistr
     while True:
         try:
             await expire_once(sessionmaker, settings, notifier, payments)
+            await expire_bans_once(sessionmaker, notifier)
             await reconcile_once(sessionmaker, settings, payments, notifier, box)
         except asyncio.CancelledError:
             raise

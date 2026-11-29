@@ -7,7 +7,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer,
-    Numeric, String, Text, UniqueConstraint,
+    Numeric, String, Text, UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -246,3 +246,33 @@ class WebhookEvent(TimestampMixin, Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     event_id: Mapped[str] = mapped_column(String(128), nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+
+
+class BanStatus(str, enum.Enum):
+    ACTIVE = "active"
+    EXPIRED = "expired"   # temporary ban ran out
+    LIFTED = "lifted"     # removed by an administrator
+
+
+class Ban(TimestampMixin, Base):
+    """Ban history. Rows are never deleted; at most one ACTIVE row per Telegram ID."""
+    __tablename__ = "bans"
+    __table_args__ = (
+        Index("uq_bans_active_telegram_id", "telegram_id", unique=True,
+              sqlite_where=text("status = 'active'"), postgresql_where=text("status = 'active'")),
+        Index("ix_bans_status_expires", "status", "expires_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, index=True, nullable=False)
+    reason: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)  # NULL = permanent
+    admin_id: Mapped[int | None] = mapped_column(BigInteger)       # who issued / last updated the ban
+    status: Mapped[BanStatus] = mapped_column(_enum(BanStatus), default=BanStatus.ACTIVE, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime)
+    ended_by: Mapped[int | None] = mapped_column(BigInteger)       # admin who lifted it (NULL = expired)
+
+    @property
+    def permanent(self) -> bool:
+        return self.expires_at is None

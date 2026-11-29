@@ -53,3 +53,9 @@ class Broadcast(StatesGroup):
 
 class ReviewFlow(StatesGroup):
     text = State()
+
+
+class BanFlow(StatesGroup):
+    tg_id = State()
+    reason = State()
+    search = State()
