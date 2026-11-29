@@ -415,6 +415,7 @@ async def test_bot_pay_with_xrocket_and_check(xr, xsettings, sessionmaker, xharn
     xr.invoices["inv_1"]["status"] = "paid"
     await h.click(h.button("🔄 Проверить оплату"))
     assert any("LOGIN/PASS" in t for t in h.mock.sent_to(USER_ID))
+    assert "Выполнен" in h.mock.last_text() and not h.mock.alerts()[-1].startswith("⚠️")
     async with sessionmaker() as s:
         pay = await s.scalar(select(Payment))
         assert pay.external_id == "inv_1" and pay.order_id == 1 and pay.pay_amount == Decimal("32.6894")

@@ -51,6 +51,23 @@ Telegram-бот магазина **Telegram Market**: продажа Telegram St
 
 **Боевые платежи:** только после проверки на testnet: `XROCKET_API_BASE_URL=https://pay.api.xrocket.exchange` **и** `XROCKET_ALLOW_MAINNET=true`, токены production-приложения. Без флага бот не запустится с production URL.
 
+## Telegram Mini App «Vladik shop»
+
+Премиальная витрина Telegram Stars внутри Telegram (стиль Old Money: чёрный, графит, тёмно-зелёный, приглушённое золото, шрифты Cormorant Garamond + Manrope). Это **тот же магазин**: те же пользователи, заказы, промокоды, цены и оплата xRocket — Mini App лишь вызывает существующие сервисы.
+
+- Frontend: `miniapp/static/` (HTML/CSS/JS без сборки, Telegram WebApp SDK). Раздаётся самим ботом по адресу `/app/` на том же порту, что и webhook xRocket (`WEBHOOK_LISTEN_PORT`, по умолчанию 8080).
+- Backend: `miniapp/api.py` → `/api/miniapp/*`. Каждый запрос подписан `initData` (заголовок `Authorization: tma <initData>`), подпись проверяется по документации Telegram (`miniapp/auth.py`), срок действия — `MINIAPP_INIT_DATA_MAX_AGE`.
+- Клиент передаёт только размер пакета (50/100/250/500/1000), получателя и идентификатор запроса. Telegram ID берётся из подписанных данных, цена считается сервером (`STAR_PRICE` + промокод), статус оплаты — только из xRocket (webhook/сверка).
+- Повторное нажатие «Подтвердить» использует тот же идентификатор запроса → тот же заказ; повторная оплата → тот же счёт.
+- Оплата в Mini App разрешена только на xRocket **Testnet**, пока `MINIAPP_TESTNET_ONLY=true`.
+- Звёзды выдаются как и раньше: после подтверждённой оплаты админ отправляет их через Fragment в боте.
+
+**Подключение:**
+1. Нужен публичный HTTPS-домен, проксирующий на порт 8080 (nginx/Caddy/Cloudflare Tunnel). Telegram открывает Mini App только по HTTPS.
+2. В `.env`: `MINIAPP_URL=https://ваш-домен/app/`.
+3. В @BotFather: `/mybots` → бот → **Bot Settings → Configure Mini App** (или Menu Button) → укажите тот же URL. Бот при запуске сам ставит кнопку меню «Vladik shop», а в `/start` появляется кнопка «✨ Открыть Vladik shop».
+4. Перезапустите бота: `python main.py`.
+
 ## Запуск
 
 ```bash
@@ -94,7 +111,8 @@ database/models/             ORM: users, products, categories, orders, payments,
 database/repositories/       доступ к данным
 database/migrations/         Alembic
 services/orders/             бизнес-логика заказов, выдача, фоновые воркеры
-services/payments/           ручная оплата, xRocket Pay, webhook, сверка статусов
+services/payments/           ручная оплата, xRocket Pay, webhook, сверка статусов, общий checkout
+miniapp/                     Telegram Mini App: проверка initData, JSON API, static/ (frontend)
 services/fragment/ notifications/ admin/
 utils/                       форматирование, валидация, шифрование
 tests/

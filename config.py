@@ -46,6 +46,11 @@ class Settings(BaseModel):
     webhook_listen_port: int = 8080
     webhook_path: str = "/webhooks/xrocket"
 
+    # Telegram Mini App "Vladik shop": public HTTPS URL of the served index page (…/app/)
+    miniapp_url: str = ""
+    miniapp_testnet_only: bool = True
+    miniapp_init_data_max_age: int = Field(default=86400, ge=60)
+
     fragment_stars_url: str = "https://fragment.com/stars/buy"
 
     @field_validator("admin_ids", mode="before")
@@ -83,6 +88,10 @@ class Settings(BaseModel):
         return bool(self.xrocket_api_token)
 
     @property
+    def miniapp_enabled(self) -> bool:
+        return self.miniapp_url.startswith("https://")
+
+    @property
     def xrocket_is_testnet(self) -> bool:
         return self.xrocket_api_base_url != XROCKET_MAINNET_URL
 
@@ -102,13 +111,14 @@ def get_settings() -> Settings:
         "encryption_key": os.getenv("ENCRYPTION_KEY", ""),
         "manual_payment_enabled": _env_bool("MANUAL_PAYMENT_ENABLED", True),
         "xrocket_allow_mainnet": _env_bool("XROCKET_ALLOW_MAINNET", False),
+        "miniapp_testnet_only": _env_bool("MINIAPP_TESTNET_ONLY", True),
     }
     for key in (
         "support_username", "shop_name", "database_url", "star_price",
         "stars_min", "stars_max", "reservation_minutes", "manual_payment_details",
         "fragment_stars_url", "xrocket_api_token", "xrocket_webhook_secret", "xrocket_api_base_url",
         "xrocket_asset", "xrocket_amount_decimals", "xrocket_webhook_url", "webhook_listen_host",
-        "webhook_listen_port", "webhook_path",
+        "webhook_listen_port", "webhook_path", "miniapp_url", "miniapp_init_data_max_age",
     ):
         val = os.getenv(key.upper())
         if val not in (None, ""):

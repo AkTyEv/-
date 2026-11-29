@@ -20,6 +20,10 @@ from utils.validators import parse_promo_code
 router = Router(name="common")
 
 
+def _miniapp(settings: Settings) -> str:
+    return settings.miniapp_url if settings.miniapp_enabled else ""
+
+
 def welcome(settings: Settings, user: User) -> str:
     name = h(user.first_name or user.username or "друг")
     return (
@@ -35,20 +39,20 @@ def welcome(settings: Settings, user: User) -> str:
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext, user: User, settings: Settings) -> None:
     await state.clear()
-    await message.answer(welcome(settings, user), reply_markup=main_menu(message.from_user.id in settings.admin_ids))
+    await message.answer(welcome(settings, user), reply_markup=main_menu(message.from_user.id in settings.admin_ids, _miniapp(settings)))
 
 
 @router.message(Command("menu"))
 @router.message(Command("cancel"))
 async def cmd_menu(message: Message, state: FSMContext, user: User, settings: Settings) -> None:
     await state.clear()
-    await message.answer(welcome(settings, user), reply_markup=main_menu(message.from_user.id in settings.admin_ids))
+    await message.answer(welcome(settings, user), reply_markup=main_menu(message.from_user.id in settings.admin_ids, _miniapp(settings)))
 
 
 @router.callback_query(MenuCB.filter(F.section == "home"))
 async def cb_home(call: CallbackQuery, state: FSMContext, user: User, settings: Settings) -> None:
     await state.clear()
-    await render(call, welcome(settings, user), main_menu(call.from_user.id in settings.admin_ids))
+    await render(call, welcome(settings, user), main_menu(call.from_user.id in settings.admin_ids, _miniapp(settings)))
 
 
 @router.callback_query(MenuCB.filter(F.section == "shop"))
