@@ -19,8 +19,6 @@ def back(section: str = "home", text: str = "‹ Назад") -> InlineKeyboardM
 def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="🛍 Магазин", callback_data=MenuCB(section="shop"))
-    kb.button(text="⭐ Telegram Stars", callback_data=MenuCB(section="stars"))
-    kb.button(text="📱 Telegram Accounts", callback_data=MenuCB(section="accounts"))
     kb.button(text="📦 Мои заказы", callback_data=OrderCB(action="list"))
     kb.button(text="👤 Профиль", callback_data=MenuCB(section="profile"))
     kb.button(text="🎁 Промокоды", callback_data=MenuCB(section="promo"))
@@ -28,16 +26,22 @@ def main_menu(is_admin: bool = False) -> InlineKeyboardMarkup:
     kb.button(text="💬 Поддержка", callback_data=MenuCB(section="support"))
     if is_admin:
         kb.button(text="🛠 Админ-панель", callback_data=MenuCB(section="admin"))
-    kb.adjust(1, 2, 2, 2, 2, 1)
+    kb.adjust(1, 2, 2, 1, 1)
     return kb.as_markup()
+
+
+def to_shop_button(kb: InlineKeyboardBuilder) -> None:
+    """«Назад» from a catalog returns to the Shop menu."""
+    kb.button(text="◀️ Назад в магазин", callback_data=MenuCB(section="shop"))
 
 
 def shop_menu() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="⭐ Telegram Stars", callback_data=MenuCB(section="stars"))
     kb.button(text="📱 Telegram Accounts", callback_data=MenuCB(section="accounts"))
-    kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
-    kb.adjust(2, 1)
+    kb.button(text="🎁 Telegram-подарки", callback_data=MenuCB(section="gifts"))
+    kb.button(text="◀️ Назад", callback_data=MenuCB(section="home"))
+    kb.adjust(1)
     return kb.as_markup()
 
 
@@ -46,7 +50,7 @@ def stars_packs() -> InlineKeyboardMarkup:
     for n in STAR_PACKS:
         kb.button(text=f"⭐ {n:,}".replace(",", " "), callback_data=StarsCB(action="pack", value=n))
     kb.button(text="✏️ Своё количество", callback_data=StarsCB(action="custom"))
-    kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
+    to_shop_button(kb)
     kb.adjust(2, 2, 2, 2, 1, 1)
     return kb.as_markup()
 
@@ -74,7 +78,7 @@ def accounts_menu(countries: list[tuple[str, int]]) -> InlineKeyboardMarkup:
     kb.button(text="🔍 Поиск", callback_data=CatalogCB(action="search"))
     for country, n in countries[:20]:
         kb.button(text=f"🌍 {country} · {n}", callback_data=CatalogCB(action="list", country=country[:20]))
-    kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
+    to_shop_button(kb)
     kb.adjust(2, *([2] * 10), 1)
     return kb.as_markup()
 
@@ -138,10 +142,10 @@ def order_actions(order: Order, pay_url: str | None = None, provider: str | None
 
 
 def orders_list(orders: list[Order], total: int, page: int, per_page: int) -> InlineKeyboardMarkup:
-    from utils.formatting import STATUS_LABELS
+    from utils.formatting import ORDER_ICONS, STATUS_LABELS
     kb = InlineKeyboardBuilder()
     for o in orders:
-        icon = "⭐" if o.type.value == "stars" else "📱"
+        icon = ORDER_ICONS.get(o.type, "📦")
         kb.button(text=f"{icon} #{o.id} · {STATUS_LABELS[o.status]}", callback_data=OrderCB(action="view", order_id=o.id))
     nav = 0
     if page > 0:

@@ -62,3 +62,20 @@ class BanFlow(StatesGroup):
 
 class ManualPayFlow(StatesGroup):
     details = State()
+
+
+class RejectFlow(StatesGroup):
+    reason = State()
+
+
+class GiftFlow(StatesGroup):
+    recipient = State()
+    confirm = State()
+
+
+class GiftAdminFlow(StatesGroup):
+    emoji = State()
+    title = State()
+    stars = State()
+    price = State()
+    edit_value = State()

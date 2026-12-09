@@ -48,7 +48,8 @@ async def cb_stats(call: CallbackQuery, session: AsyncSession, settings: Setting
         f"на проверке {o.get('awaiting_confirmation', 0)} · ожидают оплаты {o.get('pending_payment', 0)} · "
         f"отменено {o.get('cancelled', 0) + o.get('expired', 0)}\n"
         f"⭐ Продано звёзд: <b>{st.stars_sold:,}</b> (заказов {st.sold.get('stars', 0)})\n".replace(",", " ")
-        + f"📱 Продано аккаунтов: <b>{st.sold.get('account', 0)}</b>\n{DIV}\n"
+        + f"📱 Продано аккаунтов: <b>{st.sold.get('account', 0)}</b>\n"
+        f"🎁 Оплачено подарков: <b>{st.sold.get('gift', 0)}</b>\n{DIV}\n"
         f"🗂 Склад: в наличии {st.stock.get('available', 0)} · в резерве {st.stock.get('reserved', 0)} · "
         f"продано {st.stock.get('sold', 0)}"
     )

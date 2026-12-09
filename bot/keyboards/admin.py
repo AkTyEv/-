@@ -4,6 +4,7 @@ from aiogram.types import InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.models import Order, OrderStatus, OrderType, Product, Promocode
+from utils.formatting import ORDER_ICONS
 
 from utils.formatting import money
 
@@ -18,11 +19,11 @@ def admin_menu() -> InlineKeyboardMarkup:
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
         ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
-        ("💳 Реквизиты (KZT)", "manual_pay"),
+        ("💳 Реквизиты (KZT)", "manual_pay"), ("🎁 Подарки", "gifts"),
     ]:
         kb.button(text=text, callback_data=AdminCB(section=section))
     kb.button(text="‹ Главное меню", callback_data=MenuCB(section="home"))
-    kb.adjust(2, 2, 2, 2, 2, 2, 1, 1)
+    kb.adjust(2, 2, 2, 2, 2, 2, 2, 1)
     return kb.as_markup()
 
 
@@ -35,7 +36,7 @@ def admin_back(section: str = "menu") -> InlineKeyboardMarkup:
 def admin_orders(orders: list[Order], total: int, page: int, per_page: int, section: str) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     for o in orders:
-        icon = "⭐" if o.type == OrderType.STARS else "📱"
+        icon = ORDER_ICONS.get(o.type, "📦")
         kb.button(text=f"{icon} #{o.id} · {money(o.total)} · {o.status.value}",
                   callback_data=AdminOrderCB(action="view", order_id=o.id))
     nav = 0
@@ -53,9 +54,11 @@ def admin_order_actions(o: Order) -> InlineKeyboardMarkup:
     if o.status in (OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_CONFIRMATION):
         kb.button(text="✅ Подтвердить оплату", callback_data=AdminOrderCB(action="confirm", order_id=o.id))
         kb.button(text="⛔ Отклонить", callback_data=AdminOrderCB(action="reject", order_id=o.id))
+        kb.button(text="📝 Отклонить с причиной", callback_data=AdminOrderCB(action="reject_reason", order_id=o.id))
     if o.status == OrderStatus.PAID:
-        kb.button(text="✅ Звёзды отправлены" if o.type == OrderType.STARS else "✅ Передано покупателю",
-                  callback_data=AdminOrderCB(action="deliver", order_id=o.id))
+        label = {OrderType.STARS: "✅ Звёзды отправлены",
+                 OrderType.GIFT: "🎁 Отметить как выполненный"}.get(o.type, "✅ Передано покупателю")
+        kb.button(text=label, callback_data=AdminOrderCB(action="deliver", order_id=o.id))
     kb.button(text="‹ Админ-панель", callback_data=AdminCB(section="menu"))
     kb.adjust(1)
     return kb.as_markup()

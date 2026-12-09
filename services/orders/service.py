@@ -18,7 +18,9 @@ from database.models import (
     ACTIVE_ORDER_STATUSES, Order, OrderStatus, OrderType, Payment, PaymentStatus, Promocode,
     Transaction, TransactionType, User, utcnow,
 )
-from database.repositories import LogRepository, OrderRepository, ProductRepository, PromocodeRepository
+from database.repositories import (
+    GiftRepository, LogRepository, OrderRepository, ProductRepository, PromocodeRepository,
+)
 from services.bans import BanService
 
 MAX_ACTIVE_ORDERS = 5
@@ -130,6 +132,33 @@ class OrderService:
         await self.logs.add("order_created", user.telegram_id, f"order={order.id} product={product.sku}")
         return order
 
+    async def create_gift_order(self, user: User, gift_id: int, recipient: str, idem_key: str,
+                                expected_price: Decimal | None = None) -> Order:
+        """Order a Telegram gift for `recipient`. The gift is sent manually by an admin after payment.
+
+        `expected_price` is the price the buyer saw on the confirmation screen; if the admin changed the
+        price in the meantime the order is refused, so the buyer never pays an amount they did not see.
+        """
+        if existing := await self.orders.by_idempotency(idem_key):
+            return existing
+        await self._guard(user)
+        gift = await GiftRepository(self.s).get(gift_id)
+        if gift is None or not gift.is_active:
+            raise OrderError("Этот подарок сейчас недоступен.")
+        if expected_price is not None and gift.price != expected_price:
+            raise OrderError("Цена подарка изменилась. Проверьте заказ ещё раз.")
+        q = await self.quote(user, gift.price)
+        order = await self._insert(Order(
+            user_id=user.id, type=OrderType.GIFT, gift_id=gift.id, gift_title=gift.label[:80],
+            stars_amount=gift.stars, recipient_username=recipient,
+            amount=q.amount, discount=q.discount, total=q.total, currency=self.settings.currency,
+            promocode_id=q.promocode.id if q.promocode else None, idempotency_key=idem_key,
+            expires_at=utcnow() + timedelta(minutes=self.settings.reservation_minutes),
+        ))
+        await self.logs.add("order_created", user.telegram_id,
+                            f"order={order.id} gift={gift.id} {gift.label} stars={gift.stars} to=@{recipient}")
+        return order
+
     # ---------- payment ----------
     async def attach_payment(self, order: Order, provider: str, external_id: str, pay_url: str | None,
                              pay_asset: str | None = None, pay_amount: Decimal | None = None,
@@ -213,7 +242,7 @@ class OrderService:
         await self.s.refresh(order)
         return ConfirmResult(order, True)
 
-    async def reject_payment(self, order_id: int, actor: int) -> Order | None:
+    async def reject_payment(self, order_id: int, actor: int, reason: str = "") -> Order | None:
         order = await self.orders.get(order_id)
         if order is None:
             return None
@@ -223,7 +252,7 @@ class OrderService:
         payment = await self.orders.latest_payment(order.id)
         if payment:
             await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.REJECTED, actor)
-        await self.logs.add("payment_rejected", actor, f"order={order.id}")
+        await self.logs.add("payment_rejected", actor, f"order={order.id}" + (f" reason={reason}" if reason else ""))
         await self.s.refresh(order)
         return order
 
@@ -236,6 +265,9 @@ class OrderService:
             return None
         if order.type == OrderType.STARS:
             await self.logs.add("stars_delivered", actor, f"order={order.id} stars={order.stars_amount}")
+        elif order.type == OrderType.GIFT:
+            await self.logs.add("gift_delivered", actor, f"order={order.id} gift={order.gift_id} "
+                                                         f"to=@{order.recipient_username}")
         else:
             await self.logs.add("account_handed_over", actor, f"order={order.id} product={order.product_id}")
         await self.s.refresh(order)

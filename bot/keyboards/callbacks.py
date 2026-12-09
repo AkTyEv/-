@@ -59,3 +59,15 @@ class BanCB(CallbackData, prefix="bn"):
     tg_id: int = 0
     page: int = 0
     dur: str = ""
+
+
+class GiftCB(CallbackData, prefix="g"):
+    action: str  # list | view | pick | self | confirm
+    gift_id: int = 0
+
+
+class AdminGiftCB(CallbackData, prefix="ag"):
+    action: str  # list | view | new | toggle | edit | orders
+    gift_id: int = 0
+    field: str = ""
+    page: int = 0

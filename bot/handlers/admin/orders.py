@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from aiogram import F, Router
-from aiogram.types import CallbackQuery
+from aiogram.filters import StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.keyboards.admin import admin_order_actions, admin_orders
 from bot.keyboards.callbacks import AdminCB, AdminOrderCB
 from bot.keyboards.reviews import review_prompt
+from bot.states import RejectFlow
 from bot.ui import render
 from config import Settings
 from database.models import OrderStatus, OrderType
@@ -94,6 +98,45 @@ async def reject(call: CallbackQuery, callback_data: AdminOrderCB, session: Asyn
     await render(call, order_card(order) + "\n\n⛔ Платёж отклонён, заказ отменён.", admin_order_actions(order))
 
 
+MAX_REJECT_REASON = 300
+
+
+@router.callback_query(AdminOrderCB.filter(F.action == "reject_reason"))
+async def reject_reason_start(call: CallbackQuery, callback_data: AdminOrderCB, state: FSMContext,
+                              session: AsyncSession) -> None:
+    order = await OrderRepository(session).get(callback_data.order_id)
+    if order is None or order.status not in (OrderStatus.PENDING_PAYMENT, OrderStatus.AWAITING_CONFIRMATION):
+        await call.answer("Заказ уже обработан", show_alert=True)
+        return
+    await state.set_state(RejectFlow.reason)
+    await state.update_data(order_id=order.id)
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✖️ Отмена", callback_data=AdminOrderCB(action="view", order_id=order.id))
+    await render(call, f"📝 Отклонение заказа #{order.id}\n\nНапишите причину — её увидит покупатель "
+                       f"(до {MAX_REJECT_REASON} символов):", kb.as_markup())
+
+
+@router.message(StateFilter(RejectFlow.reason), F.text)
+async def reject_reason_apply(message: Message, state: FSMContext, session: AsyncSession, settings: Settings,
+                              notifier: Notifier) -> None:
+    reason = message.text.strip()
+    if not reason or len(reason) > MAX_REJECT_REASON:
+        await message.answer(f"❌ Причина должна быть от 1 до {MAX_REJECT_REASON} символов.")
+        return
+    order_id = (await state.get_data()).get("order_id")
+    await state.clear()
+    order = await OrderService(session, settings).reject_payment(order_id, message.from_user.id, reason)
+    if order is None:
+        await message.answer("Заказ уже обработан.")
+        return
+    await session.commit()
+    await notifier.send(order.user.telegram_id,
+                        f"❌ <b>Заказ #{order.id} отклонён.</b>\nПричина: {h(reason)}\n\n"
+                        "Если у вас есть вопросы, напишите в поддержку.")
+    await message.answer(order_card(order) + f"\n\n⛔ Заказ отклонён. Причина: {h(reason)}",
+                         reply_markup=admin_order_actions(order))
+
+
 @router.callback_query(AdminOrderCB.filter(F.action == "deliver"))
 async def deliver_manual(call: CallbackQuery, callback_data: AdminOrderCB, session: AsyncSession,
                          settings: Settings, notifier: Notifier) -> None:
@@ -104,6 +147,8 @@ async def deliver_manual(call: CallbackQuery, callback_data: AdminOrderCB, sessi
     await session.commit()
     if order.type == OrderType.STARS:
         done = f"⭐ {order.stars_amount} Stars зачислены на @{h(order.recipient_username)}."
+    elif order.type == OrderType.GIFT:
+        done = f"🎁 {h(order.gift_title or 'Подарок')} отправлен @{h(order.recipient_username)}."
     else:
         done = f"📱 {h(order.product.title) if order.product else 'Аккаунт'} передан."
     await notifier.send(order.user.telegram_id,

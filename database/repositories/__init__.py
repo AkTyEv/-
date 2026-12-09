@@ -5,6 +5,7 @@ from .promocodes import PromocodeRepository
 from .logs import LogRepository
 from .stats import StatsRepository
 from .reviews import ReviewRepository
+from .gifts import GiftRepository
 
 __all__ = ["UserRepository", "ProductRepository", "CategoryRepository", "OrderRepository",
-           "PromocodeRepository", "LogRepository", "StatsRepository", "ReviewRepository"]
+           "PromocodeRepository", "LogRepository", "StatsRepository", "ReviewRepository", "GiftRepository"]

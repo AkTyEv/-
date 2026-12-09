@@ -10,8 +10,7 @@ from utils.security import SecretBox
 
 from .conftest import ADMIN_ID, OTHER_ID, USER_ID
 
-MAIN_BUTTONS = ["🛍 Магазин", "⭐ Telegram Stars", "📱 Telegram Accounts", "📦 Мои заказы", "👤 Профиль",
-                "🎁 Промокоды", "⭐ Отзывы", "💬 Поддержка"]
+MAIN_BUTTONS = ["🛍 Магазин", "📦 Мои заказы", "👤 Профиль", "🎁 Промокоды", "⭐ Отзывы", "💬 Поддержка"]
 
 
 async def add_product(sessionmaker, settings, country="USA", price="300"):
@@ -48,6 +47,7 @@ async def test_all_main_buttons_respond(harness):
 
 async def test_stars_full_flow_with_manual_confirmation(harness, sessionmaker):
     await harness.message("/start")
+    await harness.click(harness.button("🛍 Магазин"))
     await harness.click(harness.button("⭐ Telegram Stars"))
     assert "Курс" in harness.mock.last_text()
     await harness.click(harness.button("✏️ Своё"))
@@ -92,6 +92,7 @@ async def test_stars_full_flow_with_manual_confirmation(harness, sessionmaker):
 async def test_account_purchase_reservation_and_delivery(harness, sessionmaker, settings):
     pid = await add_product(sessionmaker, settings)
     await harness.message("/start")
+    await harness.click(harness.button("🛍 Магазин"))
     await harness.click(harness.button("📱 Telegram Accounts"))
     assert "В наличии: <b>1</b>" in harness.mock.last_text()
     await harness.click(harness.button("🌍 USA"))

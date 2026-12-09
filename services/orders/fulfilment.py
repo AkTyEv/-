@@ -21,6 +21,24 @@ async def deliver(order: Order, notifier: Notifier, box: SecretBox | None, setti
     from bot.keyboards.callbacks import AdminOrderCB
 
     user = order.user
+    if order.type == OrderType.GIFT:
+        # Telegram gifts are NEVER sent automatically: an admin sends it by hand and marks the order done.
+        await notifier.send(user.telegram_id, (
+            f"✅ <b>Оплата подтверждена · заказ #{order.id}</b>\n{DIV}\n{order_title(order)}\n\n"
+            "🎁 Подарок будет отправлен получателю вручную в ближайшее время. "
+            "Мы пришлём уведомление, когда заказ будет выполнен."))
+        kb = InlineKeyboardBuilder()
+        kb.button(text="🎁 Отметить как выполненный", callback_data=AdminOrderCB(action="deliver", order_id=order.id))
+        kb.adjust(1)
+        await notifier.admins((
+            f"🎁 <b>Оплачен подарок — отправьте вручную · заказ #{order.id}</b>\n{DIV}\n"
+            f"Подарок: <b>{h(order.gift_title or '—')}</b>\n"
+            f"Stars: <b>{order.stars_amount}</b>\n"
+            f"Сумма: <b>{money(order.total, order.currency)}</b>\n"
+            f"Получатель: <b>@{h(order.recipient_username)}</b>\n"
+            f"Покупатель: <code>{user.telegram_id}</code> {('@' + h(user.username)) if user.username else ''}\n\n"
+            "Отправьте подарок получателю в Telegram и нажмите «🎁 Отметить как выполненный»."), kb.as_markup())
+        return
     if order.type == OrderType.ACCOUNT:
         await notifier.send(user.telegram_id, (
             f"✅ <b>Оплата подтверждена · заказ #{order.id}</b>\n{DIV}\n{order_title(order)}\n\n"

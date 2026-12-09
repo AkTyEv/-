@@ -31,6 +31,12 @@ class OrderRepository:
                                     .order_by(Order.id.desc()).offset(offset).limit(limit))
         return list(rows), total
 
+    async def list_by_type(self, order_type, statuses, offset: int = 0, limit: int = 10) -> tuple[list[Order], int]:
+        where = (Order.type == order_type, Order.status.in_(statuses))
+        total = await self.s.scalar(select(func.count(Order.id)).where(*where)) or 0
+        rows = await self.s.scalars(select(Order).where(*where).order_by(Order.id.desc()).offset(offset).limit(limit))
+        return list(rows), total
+
     async def count_active_for_user(self, user_id: int) -> int:
         return await self.s.scalar(select(func.count(Order.id)).where(
             Order.user_id == user_id, Order.status.in_(ACTIVE_ORDER_STATUSES))) or 0

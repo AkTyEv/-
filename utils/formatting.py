@@ -64,9 +64,19 @@ def product_card(p: Product, currency: str) -> str:
     return "\n".join(lines)
 
 
+ORDER_ICONS = {OrderType.STARS: "⭐", OrderType.ACCOUNT: "📱", OrderType.GIFT: "🎁"}
+
+
+def gift_line(g) -> str:
+    """'💝 Сердце — 15 Stars — 120 ₸' (catalog row)."""
+    return f"{g.emoji} {g.title} — {g.stars} Stars — {money(g.price)}"
+
+
 def order_title(o: Order) -> str:
     if o.type == OrderType.STARS:
         return f"⭐ {o.stars_amount:,} Stars → @{h(o.recipient_username)}".replace(",", " ")
+    if o.type == OrderType.GIFT:
+        return f"{h(o.gift_title or '🎁 Подарок')} · {o.stars_amount} Stars → @{h(o.recipient_username)}"
     title = o.product.title if o.product else "аккаунт"
     return f"📱 {h(title)}"
 

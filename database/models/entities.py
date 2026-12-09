@@ -33,6 +33,7 @@ class DeliveryMode(str, enum.Enum):
 class OrderType(str, enum.Enum):
     STARS = "stars"
     ACCOUNT = "account"
+    GIFT = "gift"      # Telegram gift, sent manually by an admin after payment
 
 
 class OrderStatus(str, enum.Enum):
@@ -147,6 +148,28 @@ class PromocodeUsage(TimestampMixin, Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
 
 
+class Gift(TimestampMixin, Base):
+    """Telegram gift in the catalog. Delivered manually by an admin; the bot never sends gifts itself."""
+    __tablename__ = "gifts"
+    __table_args__ = (
+        CheckConstraint("price > 0", name="price_positive"),
+        CheckConstraint("stars > 0", name="stars_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    emoji: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(64), nullable=False)
+    stars: Mapped[int] = mapped_column(Integer, nullable=False)
+    price: Mapped[Decimal] = mapped_column(Money, nullable=False)   # in the shop currency (KZT)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    @property
+    def label(self) -> str:
+        return f"{self.emoji} {self.title}"
+
+
 class Order(TimestampMixin, Base):
     __tablename__ = "orders"
     __table_args__ = (
@@ -159,6 +182,9 @@ class Order(TimestampMixin, Base):
     type: Mapped[OrderType] = mapped_column(_enum(OrderType), nullable=False)
     status: Mapped[OrderStatus] = mapped_column(_enum(OrderStatus), default=OrderStatus.PENDING_PAYMENT, nullable=False, index=True)
     product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"), index=True)
+    gift_id: Mapped[int | None] = mapped_column(ForeignKey("gifts.id", ondelete="SET NULL"), index=True)
+    # Snapshot of the gift at purchase time ("💝 Сердце"): later renames in the catalog don't rewrite history
+    gift_title: Mapped[str | None] = mapped_column(String(80))
     stars_amount: Mapped[int | None] = mapped_column(Integer)
     recipient_username: Mapped[str | None] = mapped_column(String(64))
     amount: Mapped[Decimal] = mapped_column(Money, nullable=False)

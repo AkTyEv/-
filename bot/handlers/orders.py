@@ -10,7 +10,7 @@ from bot.keyboards.callbacks import OrderCB
 from bot.keyboards.main import back, order_actions, orders_list, payment_methods
 from bot.ui import render
 from config import Settings
-from database.models import Order, OrderStatus, PaymentStatus, User
+from database.models import Order, OrderStatus, OrderType, PaymentStatus, User
 from database.repositories import OrderRepository
 from services.notifications import Notifier
 from services.orders.service import OrderService
@@ -29,6 +29,8 @@ PER_PAGE = 8
 async def show_payment_methods(call: CallbackQuery, order: Order, payments: PaymentRegistry,
                                session: AsyncSession, settings: Settings) -> None:
     providers = await payments.offered(session, settings)
+    if order.type == OrderType.GIFT:      # gifts are paid only by bank transfer (KZT)
+        providers = [p for p in providers if p.name == "manual"]
     if not providers:
         await render(call, order_card(order) + "\n\n⚠️ Оплата временно недоступна. Обратитесь в поддержку.",
                      order_actions(order))
@@ -78,6 +80,8 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
     order = await _own_order(callback_data, user, session)
     provider = payments.get(callback_data.provider)
     offered = {p.name for p in await payments.offered(session, settings)}
+    if order is not None and order.type == OrderType.GIFT:
+        offered &= {"manual"}
     if order is None or provider is None or provider.name not in offered \
             or order.status != OrderStatus.PENDING_PAYMENT:
         await call.answer("Оплата недоступна", show_alert=True)
