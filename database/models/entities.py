@@ -324,3 +324,66 @@ class AppSetting(Base):
     value: Mapped[str] = mapped_column(Text, default="", nullable=False)
     updated_by: Mapped[int | None] = mapped_column(BigInteger)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class ReceiptStatus(str, enum.Enum):
+    SUBMITTED = "submitted"                    # waiting for an admin to check the money arrived
+    RESUBMIT_REQUESTED = "resubmit_requested"  # admin asked the buyer for another receipt
+    ACCEPTED = "accepted"                      # payment confirmed by an admin
+    REJECTED = "rejected"                      # payment rejected / order cancelled
+
+
+class PaymentReceipt(TimestampMixin, Base):
+    """A payment receipt (photo / image / PDF) sent by the buyer for a bank-transfer order.
+
+    Only Telegram file identifiers and file metadata are stored — never the file contents or card data.
+    Rows are never deleted: they form the receipt history of the order.
+    """
+    __tablename__ = "payment_receipts"
+    __table_args__ = (Index("ix_payment_receipts_order_status", "order_id", "status"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id", ondelete="SET NULL"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)          # photo | document
+    file_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_unique_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    mime_type: Mapped[str | None] = mapped_column(String(64))
+    file_name: Mapped[str | None] = mapped_column(String(255))
+    file_size: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[ReceiptStatus] = mapped_column(_enum(ReceiptStatus), default=ReceiptStatus.SUBMITTED,
+                                                  nullable=False)
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+
+
+class BroadcastStatus(str, enum.Enum):
+    RUNNING = "running"
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"       # stopped by an admin
+    INTERRUPTED = "interrupted"   # bot stopped while sending; never resumed automatically (no duplicates)
+    FAILED = "failed"
+
+
+class Broadcast(TimestampMixin, Base):
+    """Admin broadcast to bot users. At most one RUNNING row (enforced by a partial unique index)."""
+    __tablename__ = "broadcasts"
+    __table_args__ = (
+        Index("uq_broadcasts_one_running", "status", unique=True,
+              sqlite_where=text("status = 'running'"), postgresql_where=text("status = 'running'")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    admin_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)        # text | photo | video
+    text: Mapped[str] = mapped_column(Text, default="", nullable=False)  # message text / caption (HTML)
+    file_id: Mapped[str | None] = mapped_column(String(255))
+    status: Mapped[BroadcastStatus] = mapped_column(_enum(BroadcastStatus), default=BroadcastStatus.RUNNING,
+                                                    nullable=False)
+    total: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sent: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    blocked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)

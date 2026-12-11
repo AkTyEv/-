@@ -3,6 +3,7 @@ from __future__ import annotations
 from aiogram import F, Router
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import BaseStorage, StorageKey
 from aiogram.types import CallbackQuery, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,11 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from bot.keyboards.admin import admin_order_actions, admin_orders
 from bot.keyboards.callbacks import AdminCB, AdminOrderCB
 from bot.keyboards.reviews import review_prompt
-from bot.states import RejectFlow
+from bot.keyboards.callbacks import OrderCB
+from bot.states import ReceiptFlow, RejectFlow
 from bot.ui import render
 from config import Settings
-from database.models import OrderStatus, OrderType
-from database.repositories import OrderRepository
+from database.models import OrderStatus, OrderType, ReceiptStatus
+from database.repositories import OrderRepository, ReceiptRepository
 from services.notifications import Notifier
 from services.orders.fulfilment import deliver
 from services.payments import manual_flow
@@ -96,6 +98,55 @@ async def reject(call: CallbackQuery, callback_data: AdminOrderCB, session: Asyn
                         "Платёж не найден на счёте, заказ отменён. Если вы уверены, что оплатили, "
                         "напишите в поддержку и приложите чек.")
     await render(call, order_card(order) + "\n\n⛔ Платёж отклонён, заказ отменён.", admin_order_actions(order))
+
+
+RECEIPT_LABELS = {ReceiptStatus.SUBMITTED: "🕓 на проверке", ReceiptStatus.RESUBMIT_REQUESTED: "🔄 запрошен новый",
+                  ReceiptStatus.ACCEPTED: "✅ принят", ReceiptStatus.REJECTED: "❌ отклонён / заменён"}
+
+
+@router.callback_query(AdminOrderCB.filter(F.action == "receipt_again"))
+async def receipt_again(call: CallbackQuery, callback_data: AdminOrderCB, session: AsyncSession,
+                        notifier: Notifier, fsm_storage: BaseStorage) -> None:
+    """Ask the buyer for another receipt: same order and payment, previous receipt stays in the history."""
+    receipt = await manual_flow.request_new_receipt(session, callback_data.order_id, call.from_user.id)
+    if receipt is None:
+        await call.answer("Новый чек уже запрошен или заказ уже обработан", show_alert=True)
+        return
+    await session.commit()
+    order = await OrderRepository(session).get(callback_data.order_id)
+    buyer = order.user.telegram_id
+    # Put the buyer back into «waiting for a receipt» for this very order (button below works after restarts too)
+    buyer_state = FSMContext(storage=fsm_storage, key=StorageKey(bot_id=call.bot.id, chat_id=buyer, user_id=buyer))
+    await buyer_state.set_state(ReceiptFlow.waiting)
+    await buyer_state.update_data(receipt_order_id=order.id)
+    kb = InlineKeyboardBuilder()
+    kb.button(text="📸 Отправить новый чек", callback_data=OrderCB(action="receipt", order_id=order.id))
+    await notifier.send(buyer, f"🔄 <b>Нужен другой чек по заказу #{order.id}</b>\n\n"
+                               "Администратор не смог проверить оплату по присланному чеку. "
+                               "Отправьте, пожалуйста, другую фотографию, скриншот или PDF-документ.\n"
+                               "Новый заказ создавать не нужно.", kb.as_markup())
+    await call.answer("Покупатель получил запрос нового чека")
+    await notifier.admins(f"🔄 Администратор <code>{call.from_user.id}</code> запросил другой чек "
+                          f"по заказу #{order.id}.")
+
+
+@router.callback_query(AdminOrderCB.filter(F.action == "receipts"))
+async def receipts_history(call: CallbackQuery, callback_data: AdminOrderCB, session: AsyncSession,
+                           notifier: Notifier) -> None:
+    history = await ReceiptRepository(session).history(callback_data.order_id)
+    if not history:
+        await call.answer("По этому заказу чеков нет", show_alert=True)
+        return
+    lines = [f"🧾 <b>Чеки по заказу #{callback_data.order_id}</b> · всего {len(history)}"]
+    for n, r in enumerate(history, 1):
+        meta = r.file_name or ("фото" if r.kind == "photo" else r.mime_type or "документ")
+        lines.append(f"{n}. {r.created_at:%d.%m.%Y %H:%M} UTC · {h(meta)} · {RECEIPT_LABELS[r.status]}"
+                     + (f" · админ <code>{r.reviewed_by}</code>" if r.reviewed_by else ""))
+    await call.answer()
+    await notifier.send(call.from_user.id, "\n".join(lines))
+    for n, r in enumerate(history, 1):
+        await notifier.send_file(call.from_user.id, r.kind, r.file_id,
+                                 f"Чек {n}/{len(history)} · заказ #{r.order_id} · {RECEIPT_LABELS[r.status]}")
 
 
 MAX_REJECT_REASON = 300

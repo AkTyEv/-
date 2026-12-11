@@ -1,25 +1,21 @@
 from __future__ import annotations
 
-import asyncio
-
 from aiogram import F, Router
 from aiogram.filters import StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from bot.keyboards.admin import admin_back, admin_promos, yes_no
-from bot.keyboards.callbacks import AdminCB, ConfirmCB
-from bot.states import Broadcast, NewPromo
+from bot.keyboards.admin import admin_back, admin_promos
+from bot.keyboards.callbacks import AdminCB
+from bot.states import NewPromo
 from bot.ui import render
 from database.models import utcnow
-from database.repositories import LogRepository, PromocodeRepository, UserRepository
-from services.notifications import Notifier
+from database.repositories import LogRepository, PromocodeRepository
 from utils.formatting import DIV, h
 from utils.validators import parse_days, parse_positive_int, parse_promo_code
 
 router = Router(name="admin_marketing")
-_background: set[asyncio.Task] = set()
 
 
 @router.callback_query(AdminCB.filter(F.section == "promos"))
@@ -96,41 +92,3 @@ async def promo_days(message: Message, state: FSMContext, session: AsyncSession)
     await LogRepository(session).add("promo_created", message.from_user.id,
                                      f"{promo.code} -{promo.discount_percent}% uses={promo.max_uses}")
     await message.answer(f"✅ Промокод <code>{h(promo.code)}</code> создан.", reply_markup=admin_back("promos"))
-
-
-@router.callback_query(AdminCB.filter(F.section == "broadcast"))
-async def broadcast_start(call: CallbackQuery, state: FSMContext) -> None:
-    await state.set_state(Broadcast.text)
-    await render(call, "📣 Отправьте текст рассылки (поддерживается HTML-разметка Telegram):", admin_back())
-
-
-@router.message(StateFilter(Broadcast.text), F.text)
-async def broadcast_text(message: Message, state: FSMContext) -> None:
-    if len(message.html_text) > 4000:
-        await message.answer("❌ Слишком длинный текст (макс. 4000 символов).")
-        return
-    await state.update_data(text=message.html_text)
-    await state.set_state(Broadcast.confirm)
-    await message.answer(f"Предпросмотр:\n{DIV}\n{message.html_text}\n{DIV}\nОтправить всем пользователям?",
-                         reply_markup=yes_no("broadcast"))
-
-
-async def _run_broadcast(notifier: Notifier, ids: list[int], text: str, admin_id: int) -> None:
-    ok, fail = await notifier.broadcast(ids, text)
-    await notifier.send(admin_id, f"📣 Рассылка завершена: доставлено {ok}, не доставлено {fail}.")
-
-
-@router.callback_query(StateFilter(Broadcast.confirm), ConfirmCB.filter(F.action == "broadcast"))
-async def broadcast_confirm(call: CallbackQuery, callback_data: ConfirmCB, state: FSMContext,
-                            session: AsyncSession, notifier: Notifier) -> None:
-    text = (await state.get_data()).get("text", "")
-    await state.clear()
-    if not callback_data.ok or not text:
-        await render(call, "✖️ Рассылка отменена.", admin_back())
-        return
-    ids = await UserRepository(session).all_active_ids()
-    await LogRepository(session).add("broadcast", call.from_user.id, f"recipients={len(ids)} text={text[:200]}")
-    task = asyncio.create_task(_run_broadcast(notifier, ids, text, call.from_user.id))
-    _background.add(task)
-    task.add_done_callback(_background.discard)
-    await render(call, f"🚀 Рассылка запущена для {len(ids)} пользователей.", admin_back())

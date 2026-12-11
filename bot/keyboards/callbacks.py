@@ -71,3 +71,8 @@ class AdminGiftCB(CallbackData, prefix="ag"):
     gift_id: int = 0
     field: str = ""
     page: int = 0
+
+
+class BroadcastCB(CallbackData, prefix="bc"):
+    action: str  # start | cancel | stop | history
+    broadcast_id: int = 0

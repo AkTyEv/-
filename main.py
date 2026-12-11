@@ -13,6 +13,7 @@ from config import get_settings
 from database.engine import create_engine, create_sessionmaker
 from database.migrate import upgrade_to_head
 from database.repositories import UserRepository
+from services.broadcasts import mark_interrupted as mark_broadcasts_interrupted
 from services.orders.workers import run_workers
 from services.payments.effects import handle_outcome
 from services.payments.webhook import create_webhook_app
@@ -30,6 +31,7 @@ async def main() -> None:
         await UserRepository(session).sync_admins(settings.admin_ids)
         await session.commit()
 
+    await mark_broadcasts_interrupted(sessionmaker)   # a RUNNING broadcast can't survive a restart
     bot = create_bot(settings)
     dp = create_dispatcher(settings, sessionmaker, bot)
     worker = asyncio.create_task(run_workers(sessionmaker, settings, dp["payments"], dp["notifier"], dp["box"]))

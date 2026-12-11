@@ -3,11 +3,13 @@ from __future__ import annotations
 import logging
 
 from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from bot.keyboards.callbacks import OrderCB
 from bot.keyboards.main import back, order_actions, orders_list, payment_methods
+from bot.states import ReceiptFlow
 from bot.ui import render
 from config import Settings
 from database.models import Order, OrderStatus, OrderType, PaymentStatus, User
@@ -108,24 +110,50 @@ async def order_pay(call: CallbackQuery, callback_data: OrderCB, user: User, ses
     await render(call, text, order_actions(order, payment.pay_url, provider.name))
 
 
-@router.callback_query(OrderCB.filter(F.action == "paid"))
+RECEIPT_PROMPT = ("📸 <b>Пожалуйста, отправьте чек об оплате.</b>\n\n"
+                  "Можно отправить фотографию, скриншот или PDF-документ.\n\n"
+                  "После получения чека он будет передан администратору на проверку.")
+
+
+def receipt_wait_kb(order_id: int):
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    kb = InlineKeyboardBuilder()
+    kb.button(text="❌ Отменить отправку чека", callback_data=OrderCB(action="receipt_cancel", order_id=order_id))
+    return kb.as_markup()
+
+
+@router.callback_query(OrderCB.filter(F.action.in_({"paid", "receipt"})))
 async def order_paid(call: CallbackQuery, callback_data: OrderCB, user: User, session: AsyncSession,
-                     settings: Settings, notifier: Notifier) -> None:
+                     state: FSMContext) -> None:
+    """«✅ Я оплатил» (or «📸 Отправить новый чек»): ask for a receipt. The order status is NOT changed here."""
     order = await _own_order(callback_data, user, session)
     if order is None:
         await call.answer("Заказ не найден", show_alert=True)
         return
-    already = order.status == OrderStatus.AWAITING_CONFIRMATION
     try:
-        payment = await manual_flow.report_paid(session, settings, order, user.telegram_id)
+        await manual_flow.start_receipt(session, order, user.telegram_id)
     except manual_flow.ManualPaymentError as e:
         await call.answer(str(e), show_alert=True)
         return
-    await session.commit()
-    if not already:
-        await manual_flow.notify_admins(notifier, order, payment)
-    await render(call, order_card(order) + "\n\n🔎 Платёж отправлен на проверку. Мы уведомим вас о результате.",
-                 order_actions(order))
+    await state.set_state(ReceiptFlow.waiting)
+    await state.update_data(receipt_order_id=order.id)
+    await render(call, f"Заказ #{order.id} · {money(order.total, order.currency)}\n{DIV}\n" + RECEIPT_PROMPT,
+                 receipt_wait_kb(order.id))
+
+
+@router.callback_query(OrderCB.filter(F.action == "receipt_cancel"))
+async def receipt_cancel(call: CallbackQuery, callback_data: OrderCB, user: User, session: AsyncSession,
+                         state: FSMContext) -> None:
+    if await state.get_state() == ReceiptFlow.waiting.state:
+        await state.clear()
+    order = await _own_order(callback_data, user, session)
+    if order is None:
+        await call.answer("Заказ не найден", show_alert=True)
+        return
+    payment = await OrderRepository(session).latest_payment(order.id)
+    provider = payment.provider if payment and payment.status == PaymentStatus.PENDING else None
+    await render(call, order_card(order) + "\n\nОтправка чека отменена. Когда будете готовы, нажмите «✅ Я оплатил».",
+                 order_actions(order, None, provider))
 
 
 @router.callback_query(OrderCB.filter(F.action == "check"))

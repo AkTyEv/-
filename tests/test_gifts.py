@@ -88,7 +88,7 @@ async def test_full_order_payment_and_manual_delivery(harness, sessionmaker):
     await harness.click(f"o:pay:{oid}:manual:0")
     pay_text = harness.mock.last_text()
     assert "120 ₸" in pay_text and "Карта 0000" in pay_text and f"Заказ #{oid}" in pay_text
-    await harness.click(f"o:paid:{oid}::0")
+    await harness.pay_with_receipt(oid)
     await harness.click(f"o:paid:{oid}::0")                             # repeated «Я оплатил»
     notes = [t for t in harness.mock.sent_to(ADMIN_ID) if "проверьте поступление" in t]
     assert len(notes) == 1 and f"#{oid}" in notes[0] and "120 ₸" in notes[0]
@@ -247,7 +247,7 @@ async def test_admin_rejects_with_reason(harness, sessionmaker):
     ids = await seed(sessionmaker)
     oid = await order_gift(harness, sessionmaker, ids["Роза"])
     await harness.click(f"o:pay:{oid}:manual:0")
-    await harness.click(f"o:paid:{oid}::0")
+    await harness.pay_with_receipt(oid)
     await harness.click(f"ao:reject_reason:{oid}", **O)                 # non-admin
     await harness.click(f"ao:reject_reason:{oid}", **A)
     await harness.message("x" * 301, **A)

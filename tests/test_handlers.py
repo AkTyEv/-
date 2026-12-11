@@ -70,6 +70,7 @@ async def test_stars_full_flow_with_manual_confirmation(harness, sessionmaker):
     await harness.click(f"o:pay:{order_id}:manual:0")
     assert "Карта 0000" in harness.mock.last_text()
     await harness.click(harness.button("✅ Я оплатил"))
+    await harness.photo()                                           # receipt
     assert any("проверьте поступление" in t for t in harness.mock.sent_to(ADMIN_ID))
 
     # non-admin cannot confirm payment
@@ -114,6 +115,7 @@ async def test_account_purchase_reservation_and_delivery(harness, sessionmaker, 
 
     await harness.click(f"o:pay:{order.id}:manual:0")
     await harness.click(harness.button("✅ Я оплатил"))
+    await harness.photo()                                           # receipt
     await harness.click(f"ao:confirm:{order.id}", uid=ADMIN_ID, username="admin")
     to_user = harness.mock.sent_to(USER_ID)
     assert any(f"заказ #{order.id}" in t and "Менеджер свяжется" in t for t in to_user)

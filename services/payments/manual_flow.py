@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import Settings
-from database.models import AppSetting, Log, Order, OrderStatus, Payment, PaymentStatus, utcnow
-from database.repositories import LogRepository, OrderRepository
+from database.models import (
+    AppSetting, Log, Order, OrderStatus, OrderType, Payment, PaymentReceipt, PaymentStatus, ReceiptStatus, utcnow,
+)
+from database.repositories import LogRepository, OrderRepository, ReceiptRepository
 from services.bans import BanService
 from services.notifications import Notifier
 from services.orders.service import OrderError, OrderService
@@ -78,25 +80,172 @@ def payment_purpose(payment: Payment) -> str:
     return f"Заказ #{payment.order_id} · {payment.external_id}"
 
 
-async def report_paid(session: AsyncSession, settings: Settings, order: Order, telegram_id: int) -> Payment:
-    """Buyer says they transferred the money. Returns the pending manual payment. Caller commits.
+# ---------------- payment receipts ----------------
+MAX_RECEIPT_BYTES = 20 * 1024 * 1024          # Telegram Bot API download limit
+RECEIPT_WAIT_MINUTES = 30                     # keep an unpaid order alive while the buyer finds the receipt
+ALLOWED_DOCUMENTS = {                         # mime type -> allowed file extensions
+    "application/pdf": {".pdf"},
+    "image/jpeg": {".jpg", ".jpeg"},
+    "image/png": {".png"},
+    "image/webp": {".webp"},
+}
 
-    Ownership is checked by the caller (the order must belong to `telegram_id`); ban, payment type,
-    amount and status are checked here and again inside OrderService.report_manual_payment().
+
+class ReceiptFileError(ManualPaymentError):
+    """The file itself is not acceptable (type/size); the buyer may simply send another file."""
+
+
+@dataclass
+class ReceiptFile:
+    kind: str                 # photo | document
+    file_id: str
+    file_unique_id: str
+    mime_type: str | None = None
+    file_name: str | None = None
+    file_size: int | None = None
+
+
+def validate_receipt_file(f: ReceiptFile) -> None:
+    """Accept only Telegram photos, JPEG/PNG/WEBP images and PDF documents up to 20 MB.
+
+    For documents both the MIME type reported by Telegram and the file extension must match the whitelist,
+    so executables, archives and unknown formats (even renamed ones) are refused.
     """
+    if not f.file_id or not f.file_unique_id:
+        raise ReceiptFileError("Не удалось прочитать файл. Отправьте фото или PDF ещё раз.")
+    if f.file_size is not None and f.file_size <= 0:
+        raise ReceiptFileError("Файл пустой. Отправьте фото или PDF с чеком.")
+    if f.file_size is not None and f.file_size > MAX_RECEIPT_BYTES:
+        raise ReceiptFileError("Файл слишком большой (максимум 20 МБ). Отправьте фото или PDF меньшего размера.")
+    if f.kind == "photo":
+        return
+    if f.kind != "document":
+        raise ReceiptFileError("Поддерживаются только фотографии, изображения JPG/PNG/WEBP и PDF.")
+    mime = (f.mime_type or "").lower()
+    name = (f.file_name or "").lower()
+    ext = name[name.rfind("."):] if "." in name else ""
+    if mime not in ALLOWED_DOCUMENTS or (name and ext not in ALLOWED_DOCUMENTS[mime]):
+        raise ReceiptFileError("Этот формат не поддерживается. Отправьте фотографию, скриншот (JPG/PNG/WEBP) "
+                                 "или PDF-документ.")
+
+
+async def _receipt_context(session: AsyncSession, order: Order, telegram_id: int) -> Payment:
+    """Server-side checks before accepting (or asking for) a receipt. Ownership is checked by the caller."""
     if await BanService(session).active_ban(telegram_id) is not None:
         raise ManualPaymentError("Доступ к покупкам ограничен.")
+    if order.user.telegram_id != telegram_id:
+        raise ManualPaymentError("Заказ не найден.")
     payment = await OrderRepository(session).latest_payment(order.id)
-    if order.status == OrderStatus.AWAITING_CONFIRMATION and payment is not None \
-            and payment.provider == "manual" and payment.status == PaymentStatus.PENDING:
-        return payment  # repeated tap: idempotent, no second notification
-    try:
-        reported = await OrderService(session, settings).report_manual_payment(order)
-    except OrderError as e:
-        raise ManualPaymentError(str(e)) from None
-    if not reported:
-        raise ManualPaymentError("Статус заказа уже изменился.")
+    if payment is None or payment.provider != "manual" or payment.status != PaymentStatus.PENDING:
+        raise ManualPaymentError("Сначала выберите оплату переводом по реквизитам.")
+    if payment.amount != order.total or payment.currency != order.currency:
+        raise ManualPaymentError("Сумма счёта не совпадает с заказом. Обратитесь в поддержку.")
+    if order.status == OrderStatus.PENDING_PAYMENT:
+        return payment
+    if order.status == OrderStatus.AWAITING_CONFIRMATION:
+        latest = await ReceiptRepository(session).latest(order.id)
+        if latest is not None and latest.status == ReceiptStatus.RESUBMIT_REQUESTED:
+            return payment
+        raise ManualPaymentError("Чек уже на проверке у администратора. Мы сообщим о результате.")
+    raise ManualPaymentError("Заказ уже обработан.")
+
+
+async def start_receipt(session: AsyncSession, order: Order, telegram_id: int) -> Payment:
+    """«✅ Я оплатил»: check everything and let the buyer send a receipt. Does NOT change the order status.
+
+    While the buyer looks for the receipt the unpaid order is kept alive for RECEIPT_WAIT_MINUTES.
+    Caller commits.
+    """
+    payment = await _receipt_context(session, order, telegram_id)
+    if order.status == OrderStatus.PENDING_PAYMENT and order.expires_at is not None:
+        await session.execute(
+            update(Order).where(Order.id == order.id, Order.status == OrderStatus.PENDING_PAYMENT,
+                                Order.expires_at < utcnow() + timedelta(minutes=RECEIPT_WAIT_MINUTES))
+            .values(expires_at=utcnow() + timedelta(minutes=RECEIPT_WAIT_MINUTES))
+            .execution_options(synchronize_session=False))
     return payment
+
+
+async def submit_receipt(session: AsyncSession, settings: Settings, order: Order, telegram_id: int,
+                         f: ReceiptFile) -> tuple[PaymentReceipt, Payment, bool]:
+    """Store a receipt and move the order to AWAITING_CONFIRMATION. Returns (receipt, payment, resubmitted).
+
+    Never confirms the payment: an admin checks that the money arrived. Repeated submissions reuse the
+    same order and payment. Caller commits.
+    """
+    validate_receipt_file(f)
+    payment = await _receipt_context(session, order, telegram_id)
+    resubmitted = order.status == OrderStatus.AWAITING_CONFIRMATION
+    receipts = ReceiptRepository(session)
+    if resubmitted:
+        latest = await receipts.latest(order.id)
+        if not await receipts.transition(latest.id, [ReceiptStatus.RESUBMIT_REQUESTED], ReceiptStatus.REJECTED,
+                                         None, "replaced by a new receipt"):
+            raise ManualPaymentError("Чек уже на проверке у администратора.")
+    receipt = await receipts.add(PaymentReceipt(
+        order_id=order.id, payment_id=payment.id, user_id=order.user_id, kind=f.kind, file_id=f.file_id,
+        file_unique_id=f.file_unique_id, mime_type=f.mime_type, file_name=(f.file_name or None),
+        file_size=f.file_size))
+    if not resubmitted:
+        try:
+            if not await OrderService(session, settings).report_manual_payment(order):
+                raise ManualPaymentError("Статус заказа уже изменился.")
+        except OrderError as e:
+            raise ManualPaymentError(str(e)) from None
+    await LogRepository(session).add("receipt_submitted", telegram_id,
+                                     f"order={order.id} receipt={receipt.id} kind={f.kind} resubmit={resubmitted}")
+    return receipt, payment, resubmitted
+
+
+async def request_new_receipt(session: AsyncSession, order_id: int, admin_id: int) -> PaymentReceipt | None:
+    """Admin asks for another receipt. Same order and payment; history kept. None if nothing to do."""
+    order = await OrderRepository(session).get(order_id)
+    if order is None or order.status != OrderStatus.AWAITING_CONFIRMATION:
+        return None
+    receipts = ReceiptRepository(session)
+    latest = await receipts.latest(order_id)
+    if latest is None or not await receipts.transition(
+            latest.id, [ReceiptStatus.SUBMITTED], ReceiptStatus.RESUBMIT_REQUESTED, admin_id, "new receipt requested"):
+        return None
+    await LogRepository(session).add("receipt_resubmit_requested", admin_id, f"order={order_id} receipt={latest.id}")
+    await session.refresh(latest)
+    return latest
+
+
+def receipt_caption(order: Order, receipt: PaymentReceipt, resubmitted: bool) -> str:
+    user = order.user
+    buyer = " ".join(x for x in [h(user.first_name or ""), ("@" + h(user.username)) if user.username else ""] if x)
+    lines = [f"🧾 <b>{'Новый чек (повторно)' if resubmitted else 'Чек об оплате'} · проверьте поступление</b>",
+             f"Номер заказа: <b>#{order.id}</b>",
+             f"Покупатель: {buyer or '—'}",
+             f"Telegram ID: <code>{user.telegram_id}</code>",
+             f"Товар: {order_title(order)}",
+             f"Сумма: <b>{money(order.total, order.currency)}</b>",
+             f"Валюта: {h(order.currency)}"]
+    if order.type == OrderType.GIFT and order.recipient_username:
+        lines.append(f"Получатель подарка: @{h(order.recipient_username)}")
+    lines.append("\nЧек не подтверждает оплату — проверьте поступление денег на счёт.")
+    return "\n".join(lines)
+
+
+def receipt_admin_kb(order_id: int):
+    from bot.keyboards.callbacks import AdminOrderCB
+    kb = InlineKeyboardBuilder()
+    kb.button(text="✅ Подтвердить оплату", callback_data=AdminOrderCB(action="confirm", order_id=order_id))
+    kb.button(text="❌ Отклонить оплату", callback_data=AdminOrderCB(action="reject", order_id=order_id))
+    kb.button(text="🔄 Запросить другой чек", callback_data=AdminOrderCB(action="receipt_again", order_id=order_id))
+    kb.adjust(1)
+    return kb.as_markup()
+
+
+async def notify_admins_receipt(notifier: Notifier, order: Order, payment: Payment, receipt: PaymentReceipt,
+                                resubmitted: bool) -> int:
+    """Forward the receipt file to every admin; fall back to a text notification if the file can't be sent."""
+    delivered = await notifier.admins_file(receipt.kind, receipt.file_id,
+                                           receipt_caption(order, receipt, resubmitted), receipt_admin_kb(order.id))
+    if not delivered:
+        await notify_admins(notifier, order, payment)
+    return delivered
 
 
 async def notify_admins(notifier: Notifier, order: Order, payment: Payment) -> None:

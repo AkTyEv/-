@@ -18,7 +18,7 @@ def admin_menu() -> InlineKeyboardMarkup:
         ("📦 К выдаче", "orders_paid"), ("📚 Все заказы", "orders_all"),
         ("➕ Добавить аккаунт", "add_product"), ("🗂 Каталог", "products"),
         ("👥 Пользователи", "users"), ("🎁 Промокоды", "promos"),
-        ("📣 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
+        ("📢 Рассылка", "broadcast"), ("📜 Журнал", "logs"), ("⭐ Отзывы", "reviews"), ("🚫 Блокировки", "bans"),
         ("💳 Реквизиты (KZT)", "manual_pay"), ("🎁 Подарки", "gifts"),
     ]:
         kb.button(text=text, callback_data=AdminCB(section=section))
@@ -55,6 +55,9 @@ def admin_order_actions(o: Order) -> InlineKeyboardMarkup:
         kb.button(text="✅ Подтвердить оплату", callback_data=AdminOrderCB(action="confirm", order_id=o.id))
         kb.button(text="⛔ Отклонить", callback_data=AdminOrderCB(action="reject", order_id=o.id))
         kb.button(text="📝 Отклонить с причиной", callback_data=AdminOrderCB(action="reject_reason", order_id=o.id))
+    if o.status == OrderStatus.AWAITING_CONFIRMATION:
+        kb.button(text="🔄 Запросить другой чек", callback_data=AdminOrderCB(action="receipt_again", order_id=o.id))
+    kb.button(text="🧾 Чеки", callback_data=AdminOrderCB(action="receipts", order_id=o.id))
     if o.status == OrderStatus.PAID:
         label = {OrderType.STARS: "✅ Звёзды отправлены",
                  OrderType.GIFT: "🎁 Отметить как выполненный"}.get(o.type, "✅ Передано покупателю")

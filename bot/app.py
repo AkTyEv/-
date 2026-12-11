@@ -9,10 +9,11 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import ErrorEvent
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from bot.handlers import accounts, common, fallback, gifts, orders, reviews, stars
+from bot.handlers import accounts, common, fallback, gifts, orders, receipts, reviews, stars
 from bot.handlers.admin import build_admin_router
 from bot.middlewares import DbSessionMiddleware, ThrottlingMiddleware, UserMiddleware
 from config import Settings
+from services.broadcasts import BroadcastManager
 from services.notifications import Notifier
 from services.payments import PaymentRegistry
 from utils.security import SecretBox
@@ -32,13 +33,14 @@ def create_dispatcher(settings: Settings, sessionmaker: async_sessionmaker[Async
     dp["payments"] = PaymentRegistry(settings)
     dp["notifier"] = Notifier(bot, settings.admin_ids)
     dp["sessionmaker"] = sessionmaker
+    dp["broadcasts"] = BroadcastManager(sessionmaker, bot)
 
     dp.update.outer_middleware(ThrottlingMiddleware())
     dp.update.outer_middleware(DbSessionMiddleware(sessionmaker))
     dp.update.outer_middleware(UserMiddleware())
 
     dp.include_router(build_admin_router())
-    for module in (common, stars, accounts, gifts, orders, reviews, fallback):
+    for module in (common, stars, accounts, gifts, orders, receipts, reviews, fallback):
         module.router._parent_router = None  # allow re-building the tree (tests, reloads)
         dp.include_router(module.router)
 

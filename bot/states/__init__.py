@@ -45,8 +45,8 @@ class FindUser(StatesGroup):
     tg_id = State()
 
 
-class Broadcast(StatesGroup):
-    text = State()
+class BroadcastFlow(StatesGroup):
+    content = State()
     confirm = State()
 
 
@@ -79,3 +79,7 @@ class GiftAdminFlow(StatesGroup):
     stars = State()
     price = State()
     edit_value = State()
+
+
+class ReceiptFlow(StatesGroup):
+    waiting = State()

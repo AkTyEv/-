@@ -15,11 +15,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from config import Settings
 from database.models import (
-    ACTIVE_ORDER_STATUSES, Order, OrderStatus, OrderType, Payment, PaymentStatus, Promocode,
+    ACTIVE_ORDER_STATUSES, Order, OrderStatus, OrderType, Payment, PaymentStatus, Promocode, ReceiptStatus,
     Transaction, TransactionType, User, utcnow,
 )
 from database.repositories import (
-    GiftRepository, LogRepository, OrderRepository, ProductRepository, PromocodeRepository,
+    GiftRepository, LogRepository, OrderRepository, ProductRepository, PromocodeRepository, ReceiptRepository,
 )
 from services.bans import BanService
 
@@ -206,6 +206,7 @@ class OrderService:
         payment = await self.orders.latest_payment(order.id)
         if payment:
             await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.REJECTED)
+        await ReceiptRepository(self.s).close_open(order.id, ReceiptStatus.REJECTED, None, "confirmation timeout")
         await self.logs.add("manual_payment_timeout", None, f"order={order.id} reason={reason}")
         await self.s.refresh(order)
         return order
@@ -237,6 +238,7 @@ class OrderService:
             user = order.user
             if user.active_promocode_id == order.promocode_id:
                 user.active_promocode_id = None
+        await ReceiptRepository(self.s).close_open(order.id, ReceiptStatus.ACCEPTED, actor, "payment confirmed")
         await self.logs.add("payment_confirmed", actor, f"order={order.id} total={order.total} {order.currency}")
         await self.s.flush()
         await self.s.refresh(order)
@@ -252,6 +254,7 @@ class OrderService:
         payment = await self.orders.latest_payment(order.id)
         if payment:
             await self.orders.set_payment_status(payment.id, PaymentStatus.PENDING, PaymentStatus.REJECTED, actor)
+        await ReceiptRepository(self.s).close_open(order.id, ReceiptStatus.REJECTED, actor, reason or "payment rejected")
         await self.logs.add("payment_rejected", actor, f"order={order.id}" + (f" reason={reason}" if reason else ""))
         await self.s.refresh(order)
         return order

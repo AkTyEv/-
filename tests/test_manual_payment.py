@@ -99,7 +99,9 @@ async def test_full_flow_double_tap_and_single_notification(harness, sessionmake
     async with sessionmaker() as s:
         assert await s.scalar(select(func.count(Payment.id))) == 1
     await harness.click(harness.button("✅ Я оплатил"))
+    await harness.photo()                                           # receipt → awaiting confirmation
     await harness.click(f"o:paid:{oid}::0")                         # repeated "Я оплатил"
+    assert "уже на проверке" in harness.mock.alerts()[-1]
     async with sessionmaker() as s:
         o = await s.get(Order, oid)
         assert o.status == OrderStatus.AWAITING_CONFIRMATION       # NOT paid
@@ -128,8 +130,8 @@ async def test_full_flow_double_tap_and_single_notification(harness, sessionmake
 async def test_forged_confirmation_by_non_admin(harness, sessionmaker):
     oid = await stars_order(harness, sessionmaker)
     await pay_manual(harness, oid)
-    await harness.click(f"o:paid:{oid}::0")
-    for data in [f"ao:confirm:{oid}", f"ao:deliver:{oid}", f"ao:reject:{oid}"]:
+    await harness.pay_with_receipt(oid)
+    for data in [f"ao:confirm:{oid}", f"ao:deliver:{oid}", f"ao:reject:{oid}", f"ao:receipt_again:{oid}"]:
         await harness.click(data, uid=USER_ID, username="buyer_one")    # the buyer himself
         await harness.click(data, uid=OTHER_ID, username="other")
     async with sessionmaker() as s:
@@ -150,7 +152,7 @@ async def test_reject_releases_account_and_notifies(harness, sessionmaker, setti
     async with sessionmaker() as s:
         oid = (await s.scalar(select(Order))).id
     await pay_manual(harness, oid)
-    await harness.click(f"o:paid:{oid}::0")
+    await harness.pay_with_receipt(oid)
     await harness.click(f"ao:reject:{oid}", **A)
     assert any("не подтверждена" in t and f"#{oid}" in t for t in harness.mock.sent_to(USER_ID))
     await harness.click(f"ao:confirm:{oid}", **A)                     # confirm after reject → refused
@@ -191,7 +193,7 @@ async def test_banned_buyer_cannot_report(harness, sessionmaker, settings):
         order = await s.get(Order, oid)
         assert order.status == OrderStatus.PENDING_PAYMENT
         try:                                                           # service-level check too
-            await manual_flow.report_paid(s, settings, order, USER_ID)
+            await manual_flow.start_receipt(s, order, USER_ID)
             raise AssertionError("ban not enforced")
         except manual_flow.ManualPaymentError as e:
             assert "ограничен" in str(e)
@@ -256,7 +258,7 @@ async def _awaiting_account_order(harness, sessionmaker, settings) -> tuple[int,
     async with sessionmaker() as s:
         oid = (await s.scalar(select(Order).order_by(Order.id.desc()))).id
     await pay_manual(harness, oid)
-    await harness.click(f"o:paid:{oid}::0")
+    await harness.pay_with_receipt(oid)
     return oid, pid
 
 
