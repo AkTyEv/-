@@ -40,6 +40,7 @@ def shop_menu() -> InlineKeyboardMarkup:
     kb.button(text="⭐ Telegram Stars", callback_data=MenuCB(section="stars"))
     kb.button(text="📱 Telegram Accounts", callback_data=MenuCB(section="accounts"))
     kb.button(text="🎁 Telegram-подарки", callback_data=MenuCB(section="gifts"))
+    kb.button(text="₿ Криптовалюта", callback_data=MenuCB(section="crypto"))
     kb.button(text="◀️ Назад", callback_data=MenuCB(section="home"))
     kb.adjust(1)
     return kb.as_markup()

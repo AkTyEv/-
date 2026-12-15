@@ -76,3 +76,15 @@ class AdminGiftCB(CallbackData, prefix="ag"):
 class BroadcastCB(CallbackData, prefix="bc"):
     action: str  # start | cancel | stop | history
     broadcast_id: int = 0
+
+
+class CryptoCB(CallbackData, prefix="cr"):
+    action: str  # home | cur | net | plat | comment | preview | edit | editf | confirm | cancel
+    value: str = ""
+
+
+class AdminCryptoCB(CallbackData, prefix="acr"):
+    action: str  # list | view | accept | reject | complete | contact
+    request_id: int = 0
+    tab: str = "new"
+    page: int = 0

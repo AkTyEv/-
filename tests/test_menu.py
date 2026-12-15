@@ -9,7 +9,7 @@ from .conftest import ADMIN_ID, OTHER_ID
 
 A = dict(uid=ADMIN_ID, username="admin")
 USER_MAIN = ["🛍 Магазин", "📦 Мои заказы", "👤 Профиль", "🎁 Промокоды", "⭐ Отзывы", "💬 Поддержка"]
-SHOP = ["⭐ Telegram Stars", "📱 Telegram Accounts", "🎁 Telegram-подарки", "◀️ Назад"]
+SHOP = ["⭐ Telegram Stars", "📱 Telegram Accounts", "🎁 Telegram-подарки", "₿ Криптовалюта", "◀️ Назад"]
 
 
 async def test_main_menu_exact_buttons(harness):
@@ -35,7 +35,8 @@ async def test_each_catalog_opens_and_back_returns_to_shop(harness, sessionmaker
         await s.commit()
     expect = {"⭐ Telegram Stars": ("Курс", "⭐ 50"),
               "📱 Telegram Accounts": ("Telegram Accounts", "📋 Все аккаунты"),
-              "🎁 Telegram-подарки": ("Telegram-подарки", "💝 Сердце — 15 Stars — 120 ₸")}
+              "🎁 Telegram-подарки": ("Telegram-подарки", "💝 Сердце — 15 Stars — 120 ₸"),
+              "₿ Криптовалюта": ("Криптовалюта", "💵 USDT")}
     await harness.message("/start")
     for name, (text_part, button_part) in expect.items():
         await harness.click(harness.button("🛍 Магазин"))

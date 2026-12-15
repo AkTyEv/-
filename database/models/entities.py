@@ -387,3 +387,38 @@ class Broadcast(TimestampMixin, Base):
     failed: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     blocked: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class CryptoRequestStatus(str, enum.Enum):
+    PENDING = "pending"       # Ожидает обработки
+    ACCEPTED = "accepted"     # Принята
+    REJECTED = "rejected"     # Отклонена
+    COMPLETED = "completed"   # Выполнена
+
+
+class CryptoRequest(TimestampMixin, Base):
+    """A buyer's request to purchase crypto (USDT / GRAM). Processed MANUALLY by an admin:
+    the bot never sends crypto, never connects wallets and never asks for keys, seed phrases or passwords.
+    The receiving address is only stored and shown to admins; it is not a proof of any payment."""
+    __tablename__ = "crypto_requests"
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="amount_positive"),
+        Index("ix_crypto_requests_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
+    telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    username: Mapped[str | None] = mapped_column(String(64))
+    currency: Mapped[str] = mapped_column(String(16), nullable=False)      # USDT | GRAM
+    network: Mapped[str] = mapped_column(String(16), nullable=False)       # TON | TRC20
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)      # xrocket | cryptobot | tonkeeper
+    amount: Mapped[Decimal] = mapped_column(Numeric(30, 9), nullable=False)
+    address: Mapped[str] = mapped_column(String(128), nullable=False)
+    comment: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    status: Mapped[CryptoRequestStatus] = mapped_column(_enum(CryptoRequestStatus),
+                                                        default=CryptoRequestStatus.PENDING, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    admin_id: Mapped[int | None] = mapped_column(BigInteger)               # who changed the status last
+    status_note: Mapped[str] = mapped_column(String(300), default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)

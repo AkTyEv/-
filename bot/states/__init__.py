@@ -83,3 +83,14 @@ class GiftAdminFlow(StatesGroup):
 
 class ReceiptFlow(StatesGroup):
     waiting = State()
+
+
+class CryptoFlow(StatesGroup):
+    address = State()
+    amount = State()
+    comment = State()
+    preview = State()
+
+
+class CryptoAdminFlow(StatesGroup):
+    message = State()
